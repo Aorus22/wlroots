@@ -564,6 +564,15 @@ composite:;
 		glUniform1f(shader->rain_drop_speed, options->rain_drop_speed);
 		glUniform1f(shader->force_opaque_mask, options->force_opaque_mask ? 1.0f : 0.0f);
 	}
+	if (shader->opaque_glass >= 0) {
+		glUniform1f(shader->opaque_glass, options->opaque_glass ? 1.0f : 0.0f);
+	}
+	if (shader->corner_top_radius >= 0) {
+		glUniform1f(shader->corner_top_radius, options->corner_top_radius);
+	}
+	if (shader->corner_bottom_radius >= 0) {
+		glUniform1f(shader->corner_bottom_radius, options->corner_bottom_radius);
+	}
 	/* [snow-glass] */
 	if (shader->snow_enabled >= 0) {
 		glUniform1f(shader->snow_enabled, options->snow_enabled ? 1.0f : 0.0f);

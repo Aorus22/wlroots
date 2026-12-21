@@ -127,6 +127,9 @@ struct wlr_gles2_blur_composite_shader {
 	GLint rain_drop_size;
 	GLint rain_drop_speed;
 	GLint force_opaque_mask;
+	GLint opaque_glass;
+	GLint corner_top_radius;
+	GLint corner_bottom_radius;
 	/* [snow-glass] */
 	GLint snow_enabled;
 	GLint snow_time;

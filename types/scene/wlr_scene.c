@@ -877,6 +877,52 @@ static bool scene_has_backdrop_effect(const struct wlr_scene *scene) {
 		scene->rain.enabled || scene->snow.enabled);
 }
 
+/*
+ * [mica] In wallpaper-source mode, any non-opaque toplevel window (e.g. file
+ * manager or app with translucent sidebar/headerbar theme) should receive the
+ * cached wallpaper backdrop even without ext-background-effect-v1 or <blurApp>,
+ * so translucent chrome does not alpha-blend sharply onto windows behind it.
+ */
+static bool scene_surface_is_mica_toplevel(const struct wlr_scene *scene,
+		struct wlr_scene_surface *scene_surface,
+		const struct render_data *data, const struct wlr_box *dst_box) {
+	if (!scene || !scene_blur_source_is_wallpaper(scene) ||
+			!data || !data->output || !data->output->blur_source_valid) {
+		return false;
+	}
+	if (!scene_surface || !scene_surface->surface ||
+			scene_surface->buffer->buffer_is_opaque) {
+		return false;
+	}
+	if (dst_box && (dst_box->width < 48 || dst_box->height < 36)) {
+		return false;
+	}
+	struct wlr_surface *root_surf = wlr_surface_get_root_surface(scene_surface->surface);
+	if (!root_surf) {
+		return false;
+	}
+	struct wlr_xdg_toplevel *tl = wlr_xdg_toplevel_try_from_wlr_surface(root_surf);
+	if (tl) {
+		if (tl->current.fullscreen) {
+			return false;
+		}
+		struct wlr_box geo = tl->base->geometry;
+		int gw = geo.width > 0 ? geo.width : root_surf->current.width;
+		int gh = geo.height > 0 ? geo.height : root_surf->current.height;
+		return gw >= 120 && gh >= 80;
+	}
+	if (root_surf->role && root_surf->role->name &&
+			strcmp(root_surf->role->name, "xwayland_surface") == 0) {
+		if (data && dst_box &&
+				dst_box->width >= data->trans_width - 2 &&
+				dst_box->height >= data->trans_height - 2) {
+			return false;
+		}
+		return true;
+	}
+	return false;
+}
+
 static bool scene_rain_root_is_occluded(const struct wlr_scene *scene,
 		const struct wlr_surface *root) {
 	if (!scene || !root) {
@@ -930,13 +976,16 @@ static bool scene_surface_blur_region(struct wlr_scene *scene,
 		wlr_ext_background_effect_v1_get_surface_state(scene_surface->surface);
 	bool have_region = state != NULL &&
 		!pixman_region32_empty(&state->blur_region);
-	if (!have_region) {
-		struct wlr_surface *blur_root = wlr_surface_get_root_surface(scene_surface->surface);
+	struct wlr_surface *blur_root = wlr_surface_get_root_surface(scene_surface->surface);
+	bool forced = !scene_rain_root_is_occluded(scene, blur_root) &&
+		scene_surface_is_force_transparent(scene, scene_surface, data, dst_box);
+	bool mica_toplevel = false;
+	if (!have_region && !forced) {
 		if (scene_rain_root_is_occluded(scene, blur_root)) {
 			return false;
 		}
-		bool forced = scene_surface_is_force_transparent(scene, scene_surface, data, dst_box);
-		if (!forced) {
+		mica_toplevel = scene_surface_is_mica_toplevel(scene, scene_surface, data, dst_box);
+		if (!mica_toplevel) {
 			if (scene_surface->buffer->buffer_is_opaque) {
 				return false;
 			}
@@ -950,15 +999,33 @@ static bool scene_surface_blur_region(struct wlr_scene *scene,
 	struct wlr_box clip = scene_surface->clip;
 	pixman_region32_t region;
 	pixman_region32_init(&region);
-	if (have_region) {
+	if (have_region && !forced) {
 		pixman_region32_copy(&region, &state->blur_region);
 		pixman_region32_translate(&region, -clip.x, -clip.y);
 		pixman_region32_intersect_rect(&region, &region, 0, 0,
 			node_w, node_h);
+	} else if (mica_toplevel || forced) {
+		/*
+		 * [mica] Clip to xdg_surface geometry when available so CSD drop
+		 * shadows outside the window frame do not receive blur/Mica.
+		 */
+		struct wlr_xdg_toplevel *tl = blur_root ?
+			wlr_xdg_toplevel_try_from_wlr_surface(blur_root) : NULL;
+		if (tl && tl->base->geometry.width > 0 && tl->base->geometry.height > 0 &&
+				scene_surface->surface == blur_root) {
+			struct wlr_box geo = tl->base->geometry;
+			pixman_region32_union_rect(&region, &region,
+				geo.x - clip.x, geo.y - clip.y, geo.width, geo.height);
+			pixman_region32_intersect_rect(&region, &region, 0, 0,
+				node_w, node_h);
+		} else {
+			pixman_region32_union_rect(&region, &region, 0, 0,
+				node_w, node_h);
+		}
 	} else {
 		/*
-		 * No client region: the compositor decided this surface should be
-		 * glass (see blur rules). Blur behind the whole surface and let the
+		 * No client region (or compositor force transparency overrides
+		 * partial client regions): blur behind the whole surface and let the
 		 * client's alpha decide which pixels actually become glass.
 		 */
 		pixman_region32_union_rect(&region, &region, 0, 0,
@@ -1064,13 +1131,13 @@ blur_align_src_box(struct wlr_box *box, int max_w, int max_h) {
  * `mask_src` the normalized source box of the mask texture.
  * `glass_box` is the full unclipped blur region box for liquid-glass lens SDF.
  */
-static void scene_render_blur(struct wlr_scene *scene,
+static void scene_render_blur_ex(struct wlr_scene *scene,
 		struct wlr_texture *mask_texture,
 		const struct wlr_box *mask_node_box,
 		const struct wlr_fbox *mask_src,
 		const struct wlr_box *glass_box,
 		const struct render_data *data, const pixman_region32_t *region, bool apply_lens,
-		bool force_opaque_mask) {
+		bool force_opaque_mask, float corner_top_radius, float corner_bottom_radius) {
 	if (data->capturing_blur_source) {
 		return;
 	}
@@ -1190,8 +1257,22 @@ static void scene_render_blur(struct wlr_scene *scene,
 	if (scene_blur_source_is_wallpaper(scene) && data->output->blur_source_valid) {
 		/* [mica] sample the cached wallpaper blur at this position */
 		options.source_cache_key = (uint64_t)(uintptr_t)data->output;
+		options.opaque_glass = true;
 	}
+	options.corner_top_radius = corner_top_radius;
+	options.corner_bottom_radius = corner_bottom_radius;
 	wlr_render_pass_add_blur(data->render_pass, &options);
+}
+
+static void scene_render_blur(struct wlr_scene *scene,
+		struct wlr_texture *mask_texture,
+		const struct wlr_box *mask_node_box,
+		const struct wlr_fbox *mask_src,
+		const struct wlr_box *glass_box,
+		const struct render_data *data, const pixman_region32_t *region, bool apply_lens,
+		bool force_opaque_mask) {
+	scene_render_blur_ex(scene, mask_texture, mask_node_box, mask_src, glass_box,
+		data, region, apply_lens, force_opaque_mask, 0.0f, 0.0f);
 }
 
 /* Client surface wrapper: the client texture doubles as the alpha mask. */
@@ -1219,7 +1300,39 @@ static void scene_surface_render_blur(struct wlr_scene *scene,
 	surf.y -= data->logical.y;
 	transform_output_box(&surf, data);
 
-	scene_render_blur(scene, mask_texture, &surf, &src, glass_box, data, region, true, force_opaque_mask);
+	/*
+	 * [mica] Pure SSD windows (corner_top_radius == 0 && corner_bottom_radius > 0)
+	 * and maximized toplevels have no CSD drop shadow margin inside the client
+	 * buffer, so fully transparent chrome pixels (a == 0, e.g. GTK
+	 * window.background: transparent or translucent sidebar/tabbar themes) still
+	 * belong to the Mica backdrop and must not be discarded by the client alpha
+	 * mask. CSD windows (corner_top_radius > 0) keep mask_texture and clip the
+	 * blur pass to their rounded corners so CSD drop-shadow triangles inside
+	 * xdg_surface geometry do not bleed out as sharp corners.
+	 */
+	struct wlr_surface *root = wlr_surface_get_root_surface(scene_surface->surface);
+	struct wlr_scene_tree *round_tree =
+		find_bottom_corner_tree(&scene_surface->buffer->node);
+	float corner_top_radius = 0.0f;
+	float corner_bottom_radius = 0.0f;
+	if (round_tree != NULL && scene_surface->surface == root) {
+		float rscale = data->output->output->scale;
+		corner_top_radius = (float)round_tree->corner_top_radius * rscale;
+		corner_bottom_radius = (float)round_tree->corner_bottom_radius * rscale;
+	}
+	struct wlr_texture *blur_mask = mask_texture;
+	if (scene_blur_source_is_wallpaper(scene) && data->output->blur_source_valid) {
+		struct wlr_xdg_toplevel *tl = root ?
+			wlr_xdg_toplevel_try_from_wlr_surface(root) : NULL;
+		bool is_ssd_round = round_tree != NULL &&
+			round_tree->corner_top_radius == 0 &&
+			round_tree->corner_bottom_radius > 0;
+		if (is_ssd_round || (tl != NULL && tl->current.maximized)) {
+			blur_mask = NULL;
+		}
+	}
+	scene_render_blur_ex(scene, blur_mask, &surf, &src, glass_box, data, region,
+		true, force_opaque_mask, corner_top_radius, corner_bottom_radius);
 }
 
 /*

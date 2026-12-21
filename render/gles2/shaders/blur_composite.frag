@@ -64,6 +64,9 @@ uniform float rain_intensity;
 uniform float rain_drop_size;
 uniform float rain_drop_speed;
 uniform float force_opaque_mask;
+uniform float opaque_glass; /* [mica] */
+uniform float corner_top_radius;
+uniform float corner_bottom_radius;
 
 /* [snow-glass] */
 uniform float snow_enabled;
@@ -350,11 +353,56 @@ void main() {
 			discard;
 		}
 		glass_alpha = smoothstep(0.0, 0.7, a);
+		/* [mica] blurred wallpaper replaces whatever is behind the window */
+		if (opaque_glass > 0.5) {
+			/* Alpha edge antialiasing: normalise by the 3x3 neighbourhood so a
+			 * partially covered edge pixel gets partial glass instead of the
+			 * near-binary threshold (jagged rounded corners on low-alpha chrome). */
+			vec2 mstep = mask_src.zw / max(dst_size, vec2(1.0));
+			vec2 mbase = mask_src.xy + v_texcoord * mask_src.zw;
+			float amax = a;
+			float amin = a;
+			for (int mi = -1; mi <= 1; mi++) {
+				for (int mj = -1; mj <= 1; mj++) {
+					float na = texture2D(mask, mbase + vec2(float(mi), float(mj)) * mstep).a;
+					amax = max(amax, na);
+					amin = min(amin, na);
+				}
+			}
+			float cov = clamp(a / max(amax, 0.002), 0.0, 1.0);
+			glass_alpha = mix(cov, 1.0, smoothstep(0.0, 0.02, amin));
+		}
 	}
 
 	// Position within dst_box and full glass_box, in pixels. Y grows downwards.
 	vec2 dst_local = v_texcoord * dst_size;
 	vec2 local = dst_local + dst_origin;
+	/* [mica] clip glass to rounded window corners when configured */
+	float rt = min(corner_top_radius, min(size.x * 0.5, size.y * 0.5));
+	float rb = min(corner_bottom_radius, min(size.x * 0.5, size.y * 0.5));
+	if (rt > 0.5 && local.y < rt) {
+		float dy = rt - local.y;
+		if (local.x < rt) {
+			float d = length(vec2(rt - local.x, dy)) - rt;
+			glass_alpha *= (1.0 - smoothstep(-0.75, 0.75, d));
+		} else if (local.x > size.x - rt) {
+			float d = length(vec2(local.x - (size.x - rt), dy)) - rt;
+			glass_alpha *= (1.0 - smoothstep(-0.75, 0.75, d));
+		}
+	}
+	if (rb > 0.5 && local.y > size.y - rb) {
+		float dy = local.y - (size.y - rb);
+		if (local.x < rb) {
+			float d = length(vec2(rb - local.x, dy)) - rb;
+			glass_alpha *= (1.0 - smoothstep(-0.75, 0.75, d));
+		} else if (local.x > size.x - rb) {
+			float d = length(vec2(local.x - (size.x - rb), dy)) - rb;
+			glass_alpha *= (1.0 - smoothstep(-0.75, 0.75, d));
+		}
+	}
+	if (glass_alpha <= 0.001) {
+		discard;
+	}
 	vec2 half_size = size * 0.5;
 
 	float bezel_px = clamp(bezel, 1.0, min(half_size.x, half_size.y) - 1.0);

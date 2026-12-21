@@ -875,6 +875,9 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->blur.composite.rain_drop_size = glGetUniformLocation(prog, "rain_drop_size");
 	renderer->blur.composite.rain_drop_speed = glGetUniformLocation(prog, "rain_drop_speed");
 	renderer->blur.composite.force_opaque_mask = glGetUniformLocation(prog, "force_opaque_mask");
+	renderer->blur.composite.opaque_glass = glGetUniformLocation(prog, "opaque_glass");
+	renderer->blur.composite.corner_top_radius = glGetUniformLocation(prog, "corner_top_radius");
+	renderer->blur.composite.corner_bottom_radius = glGetUniformLocation(prog, "corner_bottom_radius");
 	/* [snow-glass] */
 	renderer->blur.composite.snow_enabled = glGetUniformLocation(prog, "snow_enabled");
 	renderer->blur.composite.snow_time = glGetUniformLocation(prog, "snow_time");

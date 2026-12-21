@@ -267,6 +267,10 @@ struct wlr_render_blur_options {
 	float rain_drop_size;
 	float rain_drop_speed;
 	bool force_opaque_mask;
+	/* [mica] glass fully replaces the backdrop (client alpha only shapes it) */
+	bool opaque_glass;
+	float corner_top_radius;
+	float corner_bottom_radius;
 	/* [snow-glass] */
 	bool snow_enabled;
 	float snow_time;
