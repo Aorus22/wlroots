@@ -673,6 +673,14 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->shaders.tex_rgba.paper_roughness = glGetUniformLocation(prog, "u_paper_roughness");
 	renderer->shaders.tex_rgba.paper_grain = glGetUniformLocation(prog, "u_paper_grain");
 	renderer->shaders.tex_rgba.paper_tape = glGetUniformLocation(prog, "u_paper_tape");
+	/* [rain-glass-bg] */
+	renderer->shaders.tex_rgba.rain_bg_enabled = glGetUniformLocation(prog, "u_rain_bg_enabled");
+	renderer->shaders.tex_rgba.rain_bg_size = glGetUniformLocation(prog, "u_rain_bg_size");
+	renderer->shaders.tex_rgba.rain_bg_src = glGetUniformLocation(prog, "u_rain_bg_src");
+	renderer->shaders.tex_rgba.rain_bg_time = glGetUniformLocation(prog, "u_rain_bg_time");
+	renderer->shaders.tex_rgba.rain_bg_intensity = glGetUniformLocation(prog, "u_rain_bg_intensity");
+	renderer->shaders.tex_rgba.rain_bg_speed = glGetUniformLocation(prog, "u_rain_bg_speed");
+	renderer->shaders.tex_rgba.rain_bg_wind = glGetUniformLocation(prog, "u_rain_bg_wind");
 
 	renderer->shaders.tex_rgbx.program = prog =
 		link_program(renderer, common_vert_src, tex_rgbx_frag_src);
@@ -693,6 +701,14 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->shaders.tex_rgbx.paper_roughness = glGetUniformLocation(prog, "u_paper_roughness");
 	renderer->shaders.tex_rgbx.paper_grain = glGetUniformLocation(prog, "u_paper_grain");
 	renderer->shaders.tex_rgbx.paper_tape = glGetUniformLocation(prog, "u_paper_tape");
+	/* [rain-glass-bg] */
+	renderer->shaders.tex_rgbx.rain_bg_enabled = glGetUniformLocation(prog, "u_rain_bg_enabled");
+	renderer->shaders.tex_rgbx.rain_bg_size = glGetUniformLocation(prog, "u_rain_bg_size");
+	renderer->shaders.tex_rgbx.rain_bg_src = glGetUniformLocation(prog, "u_rain_bg_src");
+	renderer->shaders.tex_rgbx.rain_bg_time = glGetUniformLocation(prog, "u_rain_bg_time");
+	renderer->shaders.tex_rgbx.rain_bg_intensity = glGetUniformLocation(prog, "u_rain_bg_intensity");
+	renderer->shaders.tex_rgbx.rain_bg_speed = glGetUniformLocation(prog, "u_rain_bg_speed");
+	renderer->shaders.tex_rgbx.rain_bg_wind = glGetUniformLocation(prog, "u_rain_bg_wind");
 
 	if (renderer->exts.OES_egl_image_external) {
 		renderer->shaders.tex_ext.program = prog =
@@ -714,6 +730,14 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 		renderer->shaders.tex_ext.paper_roughness = glGetUniformLocation(prog, "u_paper_roughness");
 		renderer->shaders.tex_ext.paper_grain = glGetUniformLocation(prog, "u_paper_grain");
 		renderer->shaders.tex_ext.paper_tape = glGetUniformLocation(prog, "u_paper_tape");
+		/* [rain-glass-bg] */
+		renderer->shaders.tex_ext.rain_bg_enabled = glGetUniformLocation(prog, "u_rain_bg_enabled");
+		renderer->shaders.tex_ext.rain_bg_size = glGetUniformLocation(prog, "u_rain_bg_size");
+		renderer->shaders.tex_ext.rain_bg_src = glGetUniformLocation(prog, "u_rain_bg_src");
+		renderer->shaders.tex_ext.rain_bg_time = glGetUniformLocation(prog, "u_rain_bg_time");
+		renderer->shaders.tex_ext.rain_bg_intensity = glGetUniformLocation(prog, "u_rain_bg_intensity");
+		renderer->shaders.tex_ext.rain_bg_speed = glGetUniformLocation(prog, "u_rain_bg_speed");
+		renderer->shaders.tex_ext.rain_bg_wind = glGetUniformLocation(prog, "u_rain_bg_wind");
 	}
 
 	renderer->blur.down.program = prog =
@@ -775,6 +799,12 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->blur.composite.dst_size = glGetUniformLocation(prog, "dst_size");
 	renderer->blur.composite.src_origin = glGetUniformLocation(prog, "src_origin");
 	renderer->blur.composite.src_size = glGetUniformLocation(prog, "src_size");
+	/* [rain-glass] */
+	renderer->blur.composite.rain_enabled = glGetUniformLocation(prog, "rain_enabled");
+	renderer->blur.composite.rain_time = glGetUniformLocation(prog, "rain_time");
+	renderer->blur.composite.rain_intensity = glGetUniformLocation(prog, "rain_intensity");
+	renderer->blur.composite.rain_drop_size = glGetUniformLocation(prog, "rain_drop_size");
+	renderer->blur.composite.rain_drop_speed = glGetUniformLocation(prog, "rain_drop_speed");
 
 	pop_gles2_debug(renderer);
 

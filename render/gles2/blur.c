@@ -223,7 +223,8 @@ void gles2_render_pass_add_blur(struct wlr_gles2_render_pass *pass,
 	struct wlr_gles2_blur *blur = &renderer->blur;
 	struct wlr_buffer *buffer = pass->buffer->buffer;
 
-	if (options->passes <= 0 || options->strength <= 0.0f ||
+	/* [rain-glass] allow composite pass when rain_enabled is active */
+	if ((options->passes <= 0 || (options->strength <= 0.0f && !options->rain_enabled)) ||
 			blur->composite.program == 0) {
 		return;
 	}
@@ -288,9 +289,10 @@ void gles2_render_pass_add_blur(struct wlr_gles2_render_pass *pass,
 			goto out;
 		}
 	}
-	// Stop upsampling at level 1 (half-res); GL_LINEAR handles the final 2x
-	// upscale in the composite shader for ~75% less upsample fill-rate.
-	for (int i = 1; i < passes; i++) {
+	/* [rain-glass] stop upsampling at quarter-res (level 2) when rain_enabled & passes >= 2
+	 * to cut upsample fill-rate ~4x on heavily frosted rain glass */
+	int up_stop = (options->rain_enabled && passes >= 2) ? 2 : 1;
+	for (int i = up_stop; i < passes; i++) {
 		if (!blur_level_ensure(&slot->levels_up[i],
 				slot->levels_down[i].width,
 				slot->levels_down[i].height)) {
@@ -313,9 +315,8 @@ void gles2_render_pass_add_blur(struct wlr_gles2_render_pass *pass,
 			&slot->levels_down[i], radius);
 	}
 
-	// Upsample down to half-res (levels_up[1]). levels_up[passes] aliases
-	// the smallest down level.
-	for (int i = passes - 1; i >= 1; i--) {
+	/* [rain-glass] upsample down to up_stop (level 2 quarter-res for rain, level 1 half-res otherwise) */
+	for (int i = passes - 1; i >= up_stop; i--) {
 		const struct wlr_gles2_blur_level *src_level =
 			i + 1 == passes ? &slot->levels_down[passes] :
 			&slot->levels_up[i + 1];
@@ -325,7 +326,7 @@ void gles2_render_pass_add_blur(struct wlr_gles2_render_pass *pass,
 	// Composite the result back into the pass framebuffer.
 	struct wlr_gles2_blur_composite_shader *shader = &blur->composite;
 	const struct wlr_gles2_blur_level *blurred =
-		passes > 1 ? &slot->levels_up[1] : &slot->levels_down[1];
+		passes > up_stop ? &slot->levels_up[up_stop] : &slot->levels_down[up_stop];
 	const struct wlr_gles2_blur_level *original = &slot->levels_down[0];
 
 	glBindFramebuffer(GL_FRAMEBUFFER, pass_fbo);
@@ -359,10 +360,15 @@ void gles2_render_pass_add_blur(struct wlr_gles2_render_pass *pass,
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	}
 	glUniform1i(shader->mask, 2);
-	glUniform4f(shader->mask_src, (float)options->mask_src_box.x,
-		(float)options->mask_src_box.y,
-		(float)options->mask_src_box.width,
-		(float)options->mask_src_box.height);
+	/* [rain-glass] if mask is DMA-BUF external or NULL, disable alpha mask sampling */
+	if (mask_tex != 0) {
+		glUniform4f(shader->mask_src, (float)options->mask_src_box.x,
+			(float)options->mask_src_box.y,
+			(float)options->mask_src_box.width,
+			(float)options->mask_src_box.height);
+	} else {
+		glUniform4f(shader->mask_src, 0.0f, 0.0f, 0.0f, 0.0f);
+	}
 
 	glUniform1f(shader->strength, options->strength);
 	glUniform1f(shader->saturation, options->saturation);
@@ -396,6 +402,14 @@ void gles2_render_pass_add_blur(struct wlr_gles2_render_pass *pass,
 	glUniform2f(shader->src_origin,
 		(float)(dst.x - src.x), (float)(dst.y - src.y));
 	glUniform2f(shader->src_size, (float)src.width, (float)src.height);
+	/* [rain-glass] */
+	if (shader->rain_enabled >= 0) {
+		glUniform1f(shader->rain_enabled, options->rain_enabled ? 1.0f : 0.0f);
+		glUniform1f(shader->rain_time, options->rain_time);
+		glUniform1f(shader->rain_intensity, options->rain_intensity);
+		glUniform1f(shader->rain_drop_size, options->rain_drop_size);
+		glUniform1f(shader->rain_drop_speed, options->rain_drop_speed);
+	}
 	glUniformMatrix3fv(shader->tex_proj, 1, GL_FALSE, identity_matrix);
 	set_proj_matrix(shader->proj, pass->projection_matrix, &dst);
 

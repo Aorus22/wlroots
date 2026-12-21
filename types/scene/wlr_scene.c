@@ -706,11 +706,48 @@ static bool scene_surface_blur_by_app_id(struct wlr_scene *scene,
  * of the node in buffer coordinates, so the mapping is a simple scale and
  * translate. Rotated buffers/outputs are skipped for now.
  */
+/* [rain-glass] backdrop effect & occlusion helpers */
+static bool scene_has_backdrop_effect(const struct wlr_scene *scene) {
+	return scene && ((scene->blur.passes > 0 && scene->blur.strength > 0.0f) ||
+		scene->rain.enabled);
+}
+
+static bool scene_rain_root_is_occluded(const struct wlr_scene *scene,
+		const struct wlr_surface *root) {
+	if (!scene || !root) {
+		return false;
+	}
+	for (int i = 0; i < scene->rain_skip_blur_len; i++) {
+		if (scene->rain_skip_blur_roots[i] == root) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* [rain-glass] ensure at most 1 blur+rain pass per toplevel root per frame
+ * (prevents 2x full-window blur on multi-surface apps like Zen/Gecko WebRender) */
+static bool scene_rain_root_already_blurred(struct wlr_scene *scene,
+		struct wlr_surface *root) {
+	if (!scene || !root || !scene->rain.enabled) {
+		return false;
+	}
+	for (int i = 0; i < scene->rain_blurred_len; i++) {
+		if (scene->rain_blurred_roots[i] == root) {
+			return true;
+		}
+	}
+	if (scene->rain_blurred_len < 32) {
+		scene->rain_blurred_roots[scene->rain_blurred_len++] = root;
+	}
+	return false;
+}
+
 static bool scene_surface_blur_region(struct wlr_scene *scene,
 		struct wlr_scene_surface *scene_surface,
 		const struct render_data *data, const struct wlr_box *dst_box,
 		pixman_region32_t *out) {
-	if (scene->blur.passes <= 0 || scene->blur.strength <= 0.0f) {
+	if (!scene_has_backdrop_effect(scene)) {
 		return false;
 	}
 	if (scene_surface->buffer->transform != WL_OUTPUT_TRANSFORM_NORMAL ||
@@ -729,6 +766,10 @@ static bool scene_surface_blur_region(struct wlr_scene *scene,
 	bool have_region = state != NULL &&
 		!pixman_region32_empty(&state->blur_region);
 	if (!have_region) {
+		struct wlr_surface *blur_root = wlr_surface_get_root_surface(scene_surface->surface);
+		if (scene_rain_root_is_occluded(scene, blur_root)) {
+			return false;
+		}
 		if (scene_surface->buffer->buffer_is_opaque) {
 			return false;
 		}
@@ -902,8 +943,10 @@ static void scene_render_blur(struct wlr_scene *scene,
 		.dst_box = box,
 		.glass_box = glass_box != NULL ? *glass_box : box,
 		.clip = region,
-		.radius = scene->blur.radius * data->scale,
-		.passes = scene->blur.passes,
+		.radius = (scene->rain.enabled
+			? fmaxf(scene->blur.radius, 4.0f + scene->rain.blur_strength * 24.0f)
+			: scene->blur.radius) * data->scale,
+		.passes = scene->rain.enabled ? (scene->blur.passes > 0 ? scene->blur.passes : 2) : scene->blur.passes,
 		.noise = scene->blur.noise,
 		.brightness = scene->blur.brightness,
 		.contrast = scene->blur.contrast,
@@ -915,7 +958,7 @@ static void scene_render_blur(struct wlr_scene *scene,
 			scene->blur.tint[3],
 		},
 		.tint_strength = scene->blur.tint_strength,
-		.strength = scene->blur.strength,
+		.strength = scene->rain.enabled ? fmaxf(scene->rain.blur_strength, 0.001f) : scene->blur.strength,
 		.bezel = apply_lens ? scene->blur.bezel * data->scale : 0,
 		.thickness = apply_lens ? scene->blur.thickness * data->scale : 0,
 		.ior = apply_lens ? scene->blur.ior : 1.0f,
@@ -941,6 +984,12 @@ static void scene_render_blur(struct wlr_scene *scene,
 				? scene->blur.inner_shadow_color[3] : 0,
 		},
 		.mask_texture = mask_texture,
+		/* [rain-glass] */
+		.rain_enabled = scene->rain.enabled,
+		.rain_time = scene->rain.time,
+		.rain_intensity = scene->rain.intensity,
+		.rain_drop_size = scene->rain.drop_size * data->scale,
+		.rain_drop_speed = scene->rain.drop_speed,
 	};
 	if (mask_texture != NULL && mask_src != NULL) {
 		const struct wlr_fbox *src = mask_src;
@@ -999,8 +1048,9 @@ static void scene_surface_render_blur(struct wlr_scene *scene,
  */
 static void scene_output_expand_blur_damage(struct wlr_scene_output *scene_output,
 		struct render_list_entry *list, int list_len, struct render_data *data) {
-	if (scene_output->scene->blur.passes <= 0 ||
-			scene_output->scene->blur.strength <= 0.0f ||
+	scene_output->scene->rain_skip_blur_len = 0;
+	scene_output->scene->rain_blurred_len = 0;
+	if (!scene_has_backdrop_effect(scene_output->scene) ||
 			pixman_region32_empty(&data->damage)) {
 		return;
 	}
@@ -2292,6 +2342,8 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 	case WLR_SCENE_NODE_BUFFER:;
 		struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
 		float opacity = scene_buffer->opacity * transform_opacity;
+		/* [rain-glass] */
+		struct wlr_scene_surface *rain_surf = wlr_scene_surface_try_from_buffer(scene_buffer);
 
 		if (scene_buffer->is_single_pixel_buffer) {
 			// Render the buffer as a rect, this is likely to be more efficient
@@ -2463,6 +2515,17 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 			.paper_roughness = data->output->scene->paper.roughness,
 			.paper_grain = data->output->scene->paper.grain,
 			.paper_tape = data->output->scene->paper.tape,
+			/* [rain-glass-bg] outdoor falling rain on wallpaper background layer */
+			.rain_bg_enabled = data->output->scene->rain.outdoor_rain &&
+				rain_surf != NULL && rain_surf->surface != NULL &&
+				dst_box.width >= 320 && dst_box.height >= 200 &&
+				({ struct wlr_layer_surface_v1 *_ls = wlr_layer_surface_v1_try_from_wlr_surface(
+					wlr_surface_get_root_surface(rain_surf->surface));
+					_ls != NULL && _ls->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND; }),
+			.rain_bg_time = data->output->scene->rain.time,
+			.rain_bg_intensity = data->output->scene->rain.intensity,
+			.rain_bg_speed = data->output->scene->rain.drop_speed,
+			.rain_bg_wind = tanf(data->output->scene->rain.wind_angle * 0.0174532925f),
 		});
 
 		struct wlr_scene_output_sample_event sample_event = {
@@ -3709,4 +3772,39 @@ void wlr_scene_buffer_set_paper_ssd(struct wlr_scene_buffer *scene_buffer, bool 
 		return;
 	}
 	scene_buffer->paper_ssd_titlebar = enabled;
+}
+
+
+/* [rain-glass] */
+void wlr_scene_set_rain_options(struct wlr_scene *scene,
+		const struct wlr_scene_rain_options *options) {
+	if (!scene) {
+		return;
+	}
+	if (!options) {
+		scene->rain = (struct wlr_scene_rain_options){0};
+	} else {
+		float prev_time = scene->rain.time;
+		scene->rain = *options;
+		if (options->time <= 0.0f && prev_time > 0.0f) {
+			scene->rain.time = prev_time;
+		}
+	}
+	scene->calculate_visibility = !scene->paper.enabled;
+	if (scene->rain.enabled || scene->rain.outdoor_rain) {
+		scene->direct_scanout = false;
+	}
+	struct wlr_scene_output *output;
+	wl_list_for_each(output, &scene->outputs, link) {
+		wlr_damage_ring_add_whole(&output->damage_ring);
+		wlr_output_schedule_frame(output->output);
+	}
+}
+
+/* [rain-glass] */
+void wlr_scene_set_rain_time(struct wlr_scene *scene, float time_sec) {
+	if (!scene) {
+		return;
+	}
+	scene->rain.time = time_sec;
 }

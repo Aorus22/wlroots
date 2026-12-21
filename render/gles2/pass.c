@@ -245,6 +245,20 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
 
 	glUniform1i(shader->tex, 0);
 	glUniform1f(shader->alpha, alpha);
+	/* [rain-glass-bg] */
+	if (shader->rain_bg_enabled >= 0) {
+		glUniform1f(shader->rain_bg_enabled, options->rain_bg_enabled ? 1.0f : 0.0f);
+		if (options->rain_bg_enabled) {
+			glUniform2f(shader->rain_bg_size, (float)dst_box.width, (float)dst_box.height);
+			glUniform4f(shader->rain_bg_src,
+				(float)src_fbox.x, (float)src_fbox.y,
+				(float)src_fbox.width, (float)src_fbox.height);
+			glUniform1f(shader->rain_bg_time, options->rain_bg_time);
+			glUniform1f(shader->rain_bg_intensity, options->rain_bg_intensity);
+			glUniform1f(shader->rain_bg_speed, options->rain_bg_speed);
+			glUniform1f(shader->rain_bg_wind, options->rain_bg_wind);
+		}
+	}
 	/* [paper-mode] */
 	if (shader->paper_enabled >= 0) {
 		glUniform1f(shader->paper_enabled, options->paper_enabled ? 1.0f : 0.0f);

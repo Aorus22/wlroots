@@ -43,6 +43,14 @@ struct wlr_gles2_tex_shader {
 	GLint paper_roughness;
 	GLint paper_grain;
 	GLint paper_tape;
+	/* [rain-glass-bg] */
+	GLint rain_bg_enabled;
+	GLint rain_bg_size;
+	GLint rain_bg_src;
+	GLint rain_bg_time;
+	GLint rain_bg_intensity;
+	GLint rain_bg_speed;
+	GLint rain_bg_wind;
 	GLint pos_attrib;
 };
 
@@ -88,6 +96,12 @@ struct wlr_gles2_blur_composite_shader {
 	GLint dst_size;
 	GLint src_origin;
 	GLint src_size;
+	/* [rain-glass] */
+	GLint rain_enabled;
+	GLint rain_time;
+	GLint rain_intensity;
+	GLint rain_drop_size;
+	GLint rain_drop_speed;
 };
 
 // One intermediate blur level: an RGBA8 texture and its FBO. Levels are

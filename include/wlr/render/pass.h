@@ -129,6 +129,12 @@ struct wlr_render_texture_options {
 	float paper_roughness;
 	float paper_grain;
 	bool paper_tape;
+	/* [rain-glass-bg] */
+	bool rain_bg_enabled;
+	float rain_bg_time;
+	float rain_bg_intensity;
+	float rain_bg_speed;
+	float rain_bg_wind;
 };
 
 /**
@@ -236,6 +242,12 @@ struct wlr_render_blur_options {
 	float inner_shadow_color[4];
 	/* Master 0..1 scale for the lens displacement. */
 	float refraction;
+	/* [rain-glass] */
+	bool rain_enabled;
+	float rain_time;
+	float rain_intensity;
+	float rain_drop_size;
+	float rain_drop_speed;
 };
 
 /**

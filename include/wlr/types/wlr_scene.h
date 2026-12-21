@@ -178,6 +178,19 @@ struct wlr_scene_paper_options {
 	bool tape;
 };
 
+/* [rain-glass] */
+struct wlr_scene_rain_options {
+	bool enabled;
+	bool animate;
+	float intensity;
+	float drop_size;
+	float drop_speed;
+	float blur_strength;
+	float time;
+	bool outdoor_rain;
+	float wind_angle;
+};
+
 struct wlr_scene {
 	struct wlr_scene_tree tree;
 
@@ -185,6 +198,12 @@ struct wlr_scene {
 
 	/* Blur parameters for ext-background-effect-v1 surfaces. */
 	struct wlr_scene_blur_options blur;
+	/* [rain-glass] */
+	struct wlr_scene_rain_options rain;
+	void *rain_skip_blur_roots[32];
+	int rain_skip_blur_len;
+	void *rain_blurred_roots[32];
+	int rain_blurred_len;
 	/* [paper-mode] */
 	struct wlr_scene_paper_options paper;
 
@@ -494,6 +513,11 @@ struct wlr_scene_tree *wlr_scene_tree_create(struct wlr_scene_tree *parent);
  */
 void wlr_scene_set_blur_options(struct wlr_scene *scene,
 	const struct wlr_scene_blur_options *options);
+
+/* [rain-glass] */
+void wlr_scene_set_rain_options(struct wlr_scene *scene,
+	const struct wlr_scene_rain_options *options);
+void wlr_scene_set_rain_time(struct wlr_scene *scene, float time_sec);
 
 /* [paper-mode] */
 void wlr_scene_set_paper_options(struct wlr_scene *scene,

@@ -57,6 +57,102 @@ uniform vec2 dst_size; // dst_box size, in pixels
 uniform vec2 src_origin; // dst_box.xy - src_box.xy, in pixels
 uniform vec2 src_size; // src_box size, in pixels
 
+/* [rain-glass] */
+uniform float rain_enabled;
+uniform float rain_time;
+uniform float rain_intensity;
+uniform float rain_drop_size;
+uniform float rain_drop_speed;
+
+/* [rain-glass] procedural animated raindrops + wet trails on frosted glass */
+float rainHash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+vec2 rainHash22(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// Static condensation micro-droplets clinging to the glass
+vec3 rainStaticLayer(vec2 uv, float t, float intensity) {
+	vec2 gv = uv * 18.0;
+	vec2 id = floor(gv);
+	vec2 st = fract(gv) - 0.5;
+	vec2 rnd = rainHash22(id);
+	if (rnd.x > intensity) {
+		return vec3(0.0);
+	}
+	vec2 pos = (rnd - 0.5) * 0.62;
+	vec2 d = st - pos;
+	if (abs(d.x) > 0.24 || abs(d.y) > 0.24) {
+		return vec3(0.0);
+	}
+	float dist = length(d);
+	float pulse = 0.55 + 0.45 * sin(t * 0.35 + rnd.y * 6.28318);
+	float r = mix(0.09, 0.22, rnd.y) * pulse;
+	float m = smoothstep(r, r * 0.35, dist);
+	return vec3(d * m * 1.4, m * 0.65);
+}
+
+// Animated sliding raindrop + winding trail + trailing micro-beads
+vec4 rainDropLayer(vec2 uv, float t, float intensity) {
+	vec2 aspect = vec2(2.0, 1.0);
+	vec2 gv = uv * aspect;
+	float t_shift = t * 0.28;
+	gv.y -= t_shift;
+	vec2 id = floor(gv);
+	float col_shift = rainHash12(vec2(id.x, 17.3));
+	gv.y += col_shift;
+	id = floor(gv);
+	vec2 st = fract(gv) - 0.5;
+
+	float n = rainHash12(id);
+	if (n > intensity) {
+		return vec4(0.0);
+	}
+
+	// Winding horizontal path down the glass (fast multiply instead of pow())
+	float w = uv.y * 10.0 + n * 31.4159;
+	float sw = sin(w);
+	float sw2 = sw * sw;
+	float sw6 = sw2 * sw2 * sw2;
+	float x = (n - 0.5) * 0.72;
+	x += (0.4 - abs(x)) * sin(3.0 * w) * sw6 * 0.45;
+
+	// Early-out for pixels outside the drop/trail horizontal band (~72% of pixels)
+	float dx = st.x - x;
+	if (abs(dx) > 0.145) {
+		return vec4(0.0);
+	}
+
+	// Stick-and-slide gravity cycle: drops cling, then accelerate downward
+	float yt = t * 0.85 + n * 6.28318;
+	float y = -sin(yt + sin(yt + sin(yt) * 0.5)) * 0.42;
+	y -= st.x * st.x * 0.22;
+
+	vec2 drop_pos = vec2(dx, st.y - y) / aspect;
+	float drop_r = mix(0.042, 0.068, fract(n * 37.1));
+	float drop = smoothstep(drop_r, drop_r * 0.42, length(drop_pos));
+
+	// Trailing micro-beads left behind the sliding drop
+	vec2 trail_pos = vec2(dx, st.y - t_shift) / aspect;
+	trail_pos.y = (fract(trail_pos.y * 8.0) - 0.5) / 8.0;
+	float trail = smoothstep(0.026, 0.010, length(trail_pos));
+
+	// Wet fog-clearing trail above the drop (Y grows downwards in buffer space)
+	float fog_trail = smoothstep(0.05, -0.05, drop_pos.y);
+	fog_trail *= smoothstep(-0.5, y, st.y);
+	trail *= fog_trail;
+	fog_trail *= smoothstep(0.045, 0.022, abs(drop_pos.x));
+
+	vec2 offs = drop * drop_pos * 1.65 + trail * trail_pos * 0.95;
+	return vec4(offs, max(drop, trail * 0.85), fog_trail);
+}
+
 mat4 brightnessMatrix() {
 	float b = brightness - 1.0;
 	return mat4(1.0, 0.0, 0.0, 0.0,
@@ -254,6 +350,39 @@ void main() {
 	if (strength < 0.999) {
 		vec3 base = texture2D(orig, uv).rgb;
 		color = mix(base, color, clamp(strength, 0.0, 1.0));
+	}
+
+
+	/* [rain-glass] raindrops & trails refracting sharp backdrop through frosted glass */
+	if (rain_enabled > 0.5 && rain_intensity > 0.001) {
+		float dsize = max(rain_drop_size, 4.0);
+		vec2 r_uv = local / (dsize * 11.5);
+		float rt = rain_time * max(rain_drop_speed, 0.0);
+		float rint = clamp(rain_intensity, 0.0, 1.0);
+
+		vec3 s_layer = rainStaticLayer(r_uv, rt, rint * 0.9);
+		vec4 l1 = rainDropLayer(r_uv, rt, rint);
+		vec4 l2 = rainDropLayer(r_uv * 1.55 + vec2(3.71, 1.93), rt * 1.18 + 4.2, rint * 0.85);
+
+		vec2 r_offs = s_layer.xy * 0.35 + l1.xy + l2.xy * 0.72;
+		float r_mask = clamp(max(max(s_layer.z, l1.z), l2.z), 0.0, 1.0);
+		float r_trail = clamp(max(l1.w, l2.w * 0.75), 0.0, 1.0);
+
+		if (r_mask > 0.001 || r_trail > 0.001) {
+			vec2 refract_px = r_offs * (dsize * 5.2);
+			vec2 rain_uv = clamp(uv - refract_px / max(src_size, vec2(1.0)), 0.0, 1.0);
+			vec3 sharp = sampleGraded(texture2D(orig, rain_uv).rgb, local);
+
+			// Droplets act as clear water lenses; wet trails partially clear the fog
+			float clear_mix = clamp(r_mask * 0.92 + r_trail * 0.42, 0.0, 1.0);
+			color = mix(color, sharp, clear_mix);
+
+			// Subtle 3D specular highlight (top-left) and rim shadow (bottom-right)
+			float spec = smoothstep(0.008, 0.042, dot(r_offs, vec2(-0.707, -0.707))) * r_mask;
+			float rim = smoothstep(0.008, 0.045, dot(r_offs, vec2(0.707, 0.707))) * r_mask;
+			color = clamp(color + vec3(0.30, 0.33, 0.36) * spec, 0.0, 1.0);
+			color *= (1.0 - 0.16 * rim);
+		}
 	}
 
 	// Straight tint, its alpha scales the blending amount.
