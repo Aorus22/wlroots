@@ -681,6 +681,23 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->shaders.tex_rgba.rain_bg_intensity = glGetUniformLocation(prog, "u_rain_bg_intensity");
 	renderer->shaders.tex_rgba.rain_bg_speed = glGetUniformLocation(prog, "u_rain_bg_speed");
 	renderer->shaders.tex_rgba.rain_bg_wind = glGetUniformLocation(prog, "u_rain_bg_wind");
+	/* [snow-glass-tex] */
+	renderer->shaders.tex_rgba.snow_bg_enabled = glGetUniformLocation(prog, "u_snow_bg_enabled");
+	renderer->shaders.tex_rgba.snow_bg_size = glGetUniformLocation(prog, "u_snow_bg_size");
+	renderer->shaders.tex_rgba.snow_bg_src = glGetUniformLocation(prog, "u_snow_bg_src");
+	renderer->shaders.tex_rgba.snow_bg_time = glGetUniformLocation(prog, "u_snow_bg_time");
+	renderer->shaders.tex_rgba.snow_bg_intensity = glGetUniformLocation(prog, "u_snow_bg_intensity");
+	renderer->shaders.tex_rgba.snow_bg_speed = glGetUniformLocation(prog, "u_snow_bg_speed");
+	renderer->shaders.tex_rgba.snow_bg_size_px = glGetUniformLocation(prog, "u_snow_bg_size_px");
+	renderer->shaders.tex_rgba.snow_bg_wind = glGetUniformLocation(prog, "u_snow_bg_wind");
+	renderer->shaders.tex_rgba.snow_win_enabled = glGetUniformLocation(prog, "u_snow_win_enabled");
+	renderer->shaders.tex_rgba.snow_win_size = glGetUniformLocation(prog, "u_snow_win_size");
+	renderer->shaders.tex_rgba.snow_win_src = glGetUniformLocation(prog, "u_snow_win_src");
+	renderer->shaders.tex_rgba.snow_win_geom = glGetUniformLocation(prog, "u_snow_win_geom");
+	renderer->shaders.tex_rgba.snow_win_seed = glGetUniformLocation(prog, "u_snow_win_seed");
+	renderer->shaders.tex_rgba.snow_win_frost = glGetUniformLocation(prog, "u_snow_win_frost");
+	renderer->shaders.tex_rgba.snow_win_cap = glGetUniformLocation(prog, "u_snow_win_cap");
+	renderer->shaders.tex_rgba.snow_win_cap_h = glGetUniformLocation(prog, "u_snow_win_cap_h");
 
 	renderer->shaders.tex_rgbx.program = prog =
 		link_program(renderer, common_vert_src, tex_rgbx_frag_src);
@@ -709,6 +726,23 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->shaders.tex_rgbx.rain_bg_intensity = glGetUniformLocation(prog, "u_rain_bg_intensity");
 	renderer->shaders.tex_rgbx.rain_bg_speed = glGetUniformLocation(prog, "u_rain_bg_speed");
 	renderer->shaders.tex_rgbx.rain_bg_wind = glGetUniformLocation(prog, "u_rain_bg_wind");
+	/* [snow-glass-tex] */
+	renderer->shaders.tex_rgbx.snow_bg_enabled = glGetUniformLocation(prog, "u_snow_bg_enabled");
+	renderer->shaders.tex_rgbx.snow_bg_size = glGetUniformLocation(prog, "u_snow_bg_size");
+	renderer->shaders.tex_rgbx.snow_bg_src = glGetUniformLocation(prog, "u_snow_bg_src");
+	renderer->shaders.tex_rgbx.snow_bg_time = glGetUniformLocation(prog, "u_snow_bg_time");
+	renderer->shaders.tex_rgbx.snow_bg_intensity = glGetUniformLocation(prog, "u_snow_bg_intensity");
+	renderer->shaders.tex_rgbx.snow_bg_speed = glGetUniformLocation(prog, "u_snow_bg_speed");
+	renderer->shaders.tex_rgbx.snow_bg_size_px = glGetUniformLocation(prog, "u_snow_bg_size_px");
+	renderer->shaders.tex_rgbx.snow_bg_wind = glGetUniformLocation(prog, "u_snow_bg_wind");
+	renderer->shaders.tex_rgbx.snow_win_enabled = glGetUniformLocation(prog, "u_snow_win_enabled");
+	renderer->shaders.tex_rgbx.snow_win_size = glGetUniformLocation(prog, "u_snow_win_size");
+	renderer->shaders.tex_rgbx.snow_win_src = glGetUniformLocation(prog, "u_snow_win_src");
+	renderer->shaders.tex_rgbx.snow_win_geom = glGetUniformLocation(prog, "u_snow_win_geom");
+	renderer->shaders.tex_rgbx.snow_win_seed = glGetUniformLocation(prog, "u_snow_win_seed");
+	renderer->shaders.tex_rgbx.snow_win_frost = glGetUniformLocation(prog, "u_snow_win_frost");
+	renderer->shaders.tex_rgbx.snow_win_cap = glGetUniformLocation(prog, "u_snow_win_cap");
+	renderer->shaders.tex_rgbx.snow_win_cap_h = glGetUniformLocation(prog, "u_snow_win_cap_h");
 
 	if (renderer->exts.OES_egl_image_external) {
 		renderer->shaders.tex_ext.program = prog =
@@ -738,6 +772,23 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 		renderer->shaders.tex_ext.rain_bg_intensity = glGetUniformLocation(prog, "u_rain_bg_intensity");
 		renderer->shaders.tex_ext.rain_bg_speed = glGetUniformLocation(prog, "u_rain_bg_speed");
 		renderer->shaders.tex_ext.rain_bg_wind = glGetUniformLocation(prog, "u_rain_bg_wind");
+		/* [snow-glass-tex] */
+		renderer->shaders.tex_ext.snow_bg_enabled = glGetUniformLocation(prog, "u_snow_bg_enabled");
+		renderer->shaders.tex_ext.snow_bg_size = glGetUniformLocation(prog, "u_snow_bg_size");
+		renderer->shaders.tex_ext.snow_bg_src = glGetUniformLocation(prog, "u_snow_bg_src");
+		renderer->shaders.tex_ext.snow_bg_time = glGetUniformLocation(prog, "u_snow_bg_time");
+		renderer->shaders.tex_ext.snow_bg_intensity = glGetUniformLocation(prog, "u_snow_bg_intensity");
+		renderer->shaders.tex_ext.snow_bg_speed = glGetUniformLocation(prog, "u_snow_bg_speed");
+		renderer->shaders.tex_ext.snow_bg_size_px = glGetUniformLocation(prog, "u_snow_bg_size_px");
+		renderer->shaders.tex_ext.snow_bg_wind = glGetUniformLocation(prog, "u_snow_bg_wind");
+		renderer->shaders.tex_ext.snow_win_enabled = glGetUniformLocation(prog, "u_snow_win_enabled");
+		renderer->shaders.tex_ext.snow_win_size = glGetUniformLocation(prog, "u_snow_win_size");
+		renderer->shaders.tex_ext.snow_win_src = glGetUniformLocation(prog, "u_snow_win_src");
+		renderer->shaders.tex_ext.snow_win_geom = glGetUniformLocation(prog, "u_snow_win_geom");
+		renderer->shaders.tex_ext.snow_win_seed = glGetUniformLocation(prog, "u_snow_win_seed");
+		renderer->shaders.tex_ext.snow_win_frost = glGetUniformLocation(prog, "u_snow_win_frost");
+		renderer->shaders.tex_ext.snow_win_cap = glGetUniformLocation(prog, "u_snow_win_cap");
+		renderer->shaders.tex_ext.snow_win_cap_h = glGetUniformLocation(prog, "u_snow_win_cap_h");
 	}
 
 	renderer->blur.down.program = prog =
@@ -806,6 +857,13 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->blur.composite.rain_drop_size = glGetUniformLocation(prog, "rain_drop_size");
 	renderer->blur.composite.rain_drop_speed = glGetUniformLocation(prog, "rain_drop_speed");
 	renderer->blur.composite.force_opaque_mask = glGetUniformLocation(prog, "force_opaque_mask");
+	/* [snow-glass] */
+	renderer->blur.composite.snow_enabled = glGetUniformLocation(prog, "snow_enabled");
+	renderer->blur.composite.snow_time = glGetUniformLocation(prog, "snow_time");
+	renderer->blur.composite.snow_intensity = glGetUniformLocation(prog, "snow_intensity");
+	renderer->blur.composite.snow_frost = glGetUniformLocation(prog, "snow_frost");
+	renderer->blur.composite.snow_cap = glGetUniformLocation(prog, "snow_cap");
+	renderer->blur.composite.snow_cap_height = glGetUniformLocation(prog, "snow_cap_height");
 
 	pop_gles2_debug(renderer);
 

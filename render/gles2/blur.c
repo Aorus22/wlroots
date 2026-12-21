@@ -224,7 +224,8 @@ void gles2_render_pass_add_blur(struct wlr_gles2_render_pass *pass,
 	struct wlr_buffer *buffer = pass->buffer->buffer;
 
 	/* [rain-glass] allow composite pass when rain_enabled is active */
-	if ((options->passes <= 0 || (options->strength <= 0.0f && !options->rain_enabled)) ||
+	/* [snow-glass] allow composite pass when rain_enabled or snow_enabled is active */
+	if ((options->passes <= 0 || (options->strength <= 0.0f && !options->rain_enabled && !options->snow_enabled)) ||
 			blur->composite.program == 0) {
 		return;
 	}
@@ -410,6 +411,17 @@ void gles2_render_pass_add_blur(struct wlr_gles2_render_pass *pass,
 		glUniform1f(shader->rain_drop_size, options->rain_drop_size);
 		glUniform1f(shader->rain_drop_speed, options->rain_drop_speed);
 		glUniform1f(shader->force_opaque_mask, options->force_opaque_mask ? 1.0f : 0.0f);
+	}
+	/* [snow-glass] */
+	if (shader->snow_enabled >= 0) {
+		glUniform1f(shader->snow_enabled, options->snow_enabled ? 1.0f : 0.0f);
+		if (options->snow_enabled) {
+			glUniform1f(shader->snow_time, options->snow_time);
+			glUniform1f(shader->snow_intensity, options->snow_intensity);
+			glUniform1f(shader->snow_frost, options->snow_frost);
+			glUniform1f(shader->snow_cap, options->snow_cap ? 1.0f : 0.0f);
+			glUniform1f(shader->snow_cap_height, options->snow_cap_height);
+		}
 	}
 	glUniformMatrix3fv(shader->tex_proj, 1, GL_FALSE, identity_matrix);
 	set_proj_matrix(shader->proj, pass->projection_matrix, &dst);

@@ -51,6 +51,23 @@ struct wlr_gles2_tex_shader {
 	GLint rain_bg_intensity;
 	GLint rain_bg_speed;
 	GLint rain_bg_wind;
+	/* [snow-glass-tex] */
+	GLint snow_bg_enabled;
+	GLint snow_bg_size;
+	GLint snow_bg_src;
+	GLint snow_bg_time;
+	GLint snow_bg_intensity;
+	GLint snow_bg_speed;
+	GLint snow_bg_size_px;
+	GLint snow_bg_wind;
+	GLint snow_win_enabled;
+	GLint snow_win_size;
+	GLint snow_win_src;
+	GLint snow_win_geom;
+	GLint snow_win_seed;
+	GLint snow_win_frost;
+	GLint snow_win_cap;
+	GLint snow_win_cap_h;
 	GLint pos_attrib;
 };
 
@@ -103,6 +120,13 @@ struct wlr_gles2_blur_composite_shader {
 	GLint rain_drop_size;
 	GLint rain_drop_speed;
 	GLint force_opaque_mask;
+	/* [snow-glass] */
+	GLint snow_enabled;
+	GLint snow_time;
+	GLint snow_intensity;
+	GLint snow_frost;
+	GLint snow_cap;
+	GLint snow_cap_height;
 };
 
 // One intermediate blur level: an RGBA8 texture and its FBO. Levels are

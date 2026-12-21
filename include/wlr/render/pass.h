@@ -135,6 +135,19 @@ struct wlr_render_texture_options {
 	float rain_bg_intensity;
 	float rain_bg_speed;
 	float rain_bg_wind;
+	/* [snow-glass-tex] */
+	bool snow_bg_enabled;
+	float snow_bg_time;
+	float snow_bg_intensity;
+	float snow_bg_speed;
+	float snow_bg_size_px;
+	float snow_bg_wind;
+	bool snow_win_enabled;
+	float snow_win_geom[4];
+	float snow_win_seed;
+	float snow_win_frost;
+	bool snow_win_cap;
+	float snow_win_cap_h;
 };
 
 /**
@@ -249,6 +262,13 @@ struct wlr_render_blur_options {
 	float rain_drop_size;
 	float rain_drop_speed;
 	bool force_opaque_mask;
+	/* [snow-glass] */
+	bool snow_enabled;
+	float snow_time;
+	float snow_intensity;
+	float snow_frost;
+	bool snow_cap;
+	float snow_cap_height;
 };
 
 /**

@@ -195,6 +195,21 @@ struct wlr_scene_rain_options {
 	float wind_angle;
 };
 
+/* [snow-glass] */
+struct wlr_scene_snow_options {
+	bool enabled;
+	bool animate;
+	float intensity;
+	float flake_size;
+	float fall_speed;
+	float frost_strength;
+	bool snow_cap;
+	float snow_cap_height;
+	bool outdoor_snow;
+	float wind_angle;
+	float time;
+};
+
 struct wlr_scene {
 	struct wlr_scene_tree tree;
 
@@ -204,6 +219,8 @@ struct wlr_scene {
 	struct wlr_scene_blur_options blur;
 	/* [rain-glass] */
 	struct wlr_scene_rain_options rain;
+	/* [snow-glass] */
+	struct wlr_scene_snow_options snow;
 	void *rain_skip_blur_roots[32];
 	int rain_skip_blur_len;
 	void *rain_blurred_roots[32];
@@ -522,6 +539,11 @@ void wlr_scene_set_blur_options(struct wlr_scene *scene,
 void wlr_scene_set_rain_options(struct wlr_scene *scene,
 	const struct wlr_scene_rain_options *options);
 void wlr_scene_set_rain_time(struct wlr_scene *scene, float time_sec);
+
+/* [snow-glass] */
+void wlr_scene_set_snow_options(struct wlr_scene *scene,
+	const struct wlr_scene_snow_options *options);
+void wlr_scene_set_snow_time(struct wlr_scene *scene, float time_sec);
 
 /* [paper-mode] */
 void wlr_scene_set_paper_options(struct wlr_scene *scene,

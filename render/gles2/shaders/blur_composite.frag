@@ -65,6 +65,113 @@ uniform float rain_drop_size;
 uniform float rain_drop_speed;
 uniform float force_opaque_mask;
 
+/* [snow-glass] */
+uniform float snow_enabled;
+uniform float snow_time;
+uniform float snow_intensity;
+uniform float snow_frost;
+uniform float snow_cap;
+uniform float snow_cap_height;
+
+/* [snow-glass] procedural frost crystals, top-edge snow cap, and subtle snow flecks */
+float snowHash11(float p) {
+	p = fract(p * 0.1031);
+	p *= p + 33.33;
+	p *= p + p;
+	return fract(p);
+}
+
+float snowHash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float snowNoise1D(float x) {
+	float i = floor(x);
+	float f = fract(x);
+	float u = f * f * (3.0 - 2.0 * f);
+	return mix(snowHash11(i), snowHash11(i + 1.0), u);
+}
+
+float snowNoise2D(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = snowHash12(i);
+	float b = snowHash12(i + vec2(1.0, 0.0));
+	float c = snowHash12(i + vec2(0.0, 1.0));
+	float d = snowHash12(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Bumpy organic snowdrift height profile along x (in pixels)
+float snowDriftProfile(float x, float w, float max_h) {
+	if (w < 24.0 || max_h <= 0.5) {
+		return 0.0;
+	}
+	float edge_taper = smoothstep(0.0, min(22.0, w * 0.16), x)
+		* smoothstep(0.0, min(22.0, w * 0.16), w - x);
+	float n1 = snowNoise1D(x * 0.022 + 3.1);
+	float n2 = snowNoise1D(x * 0.068 + 11.7) * 0.45;
+	float n3 = snowNoise1D(x * 0.165 + 27.3) * 0.20;
+	float mound = clamp((n1 + n2 + n3) / 1.42, 0.0, 1.0);
+	return max_h * (0.28 + 0.72 * mound) * edge_taper;
+}
+
+// Crystalline rime frost pattern near edges/corners
+float snowFrostMask(vec2 pos, vec2 sz, float strength) {
+	if (strength <= 0.001 || sz.x < 32.0 || sz.y < 24.0) {
+		return 0.0;
+	}
+	float d_left = pos.x;
+	float d_right = sz.x - pos.x;
+	float d_top = pos.y;
+	float d_bottom = sz.y - pos.y;
+	float d_edge = min(min(d_left, d_right), min(d_top, d_bottom));
+
+	// Corners freeze deeper than straight edges (matches frosted glass rime)
+	vec2 corner_d = vec2(min(d_left, d_right), min(d_top, d_bottom));
+	float reach = mix(18.0, 68.0, strength);
+	if (d_edge > reach * 1.45) {
+		return 0.0;
+	}
+	float corner_boost = 1.0 - smoothstep(0.0, reach * 1.65, length(corner_d));
+	float edge_zone = 1.0 - smoothstep(0.0, reach * 0.62, d_edge);
+	float base_zone = clamp(max(edge_zone * 0.72, corner_boost * 1.05), 0.0, 1.0);
+	if (base_zone <= 0.001) {
+		return 0.0;
+	}
+
+	// Dendritic + crystalline ice grain (2 fast octaves + fine sparkle)
+	float c1 = snowNoise2D(pos * 0.085);
+	float c2 = snowNoise2D(pos * 0.24 + vec2(c1 * 2.2, -c1 * 1.7));
+	float crystal = smoothstep(0.28, 0.78, c1 * 0.55 + c2 * 0.45);
+	float grain = snowHash12(floor(pos * 0.75));
+	float rime = base_zone * (0.45 + 0.55 * crystal) + base_zone * base_zone * grain * 0.24;
+	return clamp(rime * strength, 0.0, 0.92);
+}
+
+// Soft falling snow fleck behind frosted glass
+float snowBlurFleckLayer(vec2 px, float cell, float fall_speed, float t, float seed, float intensity) {
+	vec2 p = vec2(px.x + sin(px.y * 0.015 + t * 0.9 + seed) * 10.0, px.y - t * fall_speed);
+	vec2 gv = p / cell;
+	vec2 id = floor(gv);
+	vec2 st = fract(gv) - 0.5;
+	float n = snowHash12(id + vec2(seed * 17.3, seed * 9.1));
+	if (n > intensity * 0.45) {
+		return 0.0;
+	}
+	vec2 off = (vec2(fract(n * 31.7), fract(n * 73.1)) - 0.5) * 0.58;
+	vec2 d = st - off;
+	float r = mix(0.07, 0.16, fract(n * 53.9));
+	float dist2 = dot(d, d);
+	if (dist2 > r * r) {
+		return 0.0;
+	}
+	return smoothstep(r, r * 0.2, sqrt(dist2)) * mix(0.25, 0.65, fract(n * 19.3));
+}
+
 /* [rain-glass] procedural animated raindrops + wet trails on frosted glass */
 float rainHash12(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -384,6 +491,38 @@ void main() {
 			float rim = smoothstep(0.008, 0.045, dot(r_offs, vec2(0.707, 0.707))) * r_mask;
 			color = clamp(color + vec3(0.30, 0.33, 0.36) * spec, 0.0, 1.0);
 			color *= (1.0 - 0.16 * rim);
+		}
+	}
+
+
+	/* [snow-glass] frost crystals, top-edge snow cap, and subtle snow flecks on glass */
+	if (snow_enabled > 0.5) {
+		if (snow_intensity > 0.001) {
+			float f1 = snowBlurFleckLayer(local, 54.0, 46.0, snow_time, 1.3, snow_intensity) * 0.34;
+			float f2 = snowBlurFleckLayer(local, 92.0, 72.0, snow_time, 3.7, snow_intensity) * 0.42;
+			float flecks = clamp(f1 + f2, 0.0, 0.55);
+			color = mix(color, vec3(0.95, 0.98, 1.0), flecks);
+		}
+		if (snow_frost > 0.001) {
+			float fm = snowFrostMask(local, src_size, snow_frost);
+			if (fm > 0.001) {
+				float sparkle = step(0.965, snowHash12(floor(local * 0.65))) * fm * 0.35;
+				vec3 frost_col = vec3(0.86, 0.93, 1.0);
+				color = mix(color, frost_col, fm * 0.44);
+				color = clamp(color + vec3(sparkle), 0.0, 1.0);
+			}
+		}
+		if (snow_cap > 0.5 && snow_cap_height > 0.5 && local.y < snow_cap_height + 6.0) {
+			float drift_h = snowDriftProfile(local.x, src_size.x, snow_cap_height);
+			if (drift_h > 0.5) {
+				float cap_m = 1.0 - smoothstep(drift_h - 1.4, drift_h + 0.8, local.y);
+				float under_shadow = smoothstep(drift_h - 1.0, drift_h + 1.0, local.y)
+					* (1.0 - smoothstep(drift_h + 1.0, drift_h + 4.5, local.y));
+				color *= (1.0 - under_shadow * 0.22);
+				float shade = smoothstep(0.0, max(drift_h, 1.0), local.y);
+				vec3 snow_col = mix(vec3(0.98, 0.99, 1.0), vec3(0.83, 0.89, 0.96), shade * 0.45);
+				color = mix(color, snow_col, cap_m * 0.94);
+			}
 		}
 	}
 

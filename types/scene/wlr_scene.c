@@ -810,7 +810,7 @@ static bool scene_surface_is_force_transparent(const struct wlr_scene *scene,
 
 static bool scene_has_backdrop_effect(const struct wlr_scene *scene) {
 	return scene && ((scene->blur.passes > 0 && scene->blur.strength > 0.0f) ||
-		scene->rain.enabled);
+		scene->rain.enabled || scene->snow.enabled);
 }
 
 static bool scene_rain_root_is_occluded(const struct wlr_scene *scene,
@@ -1096,6 +1096,13 @@ static void scene_render_blur(struct wlr_scene *scene,
 		.rain_drop_size = scene->rain.drop_size * data->scale,
 		.rain_drop_speed = scene->rain.drop_speed,
 		.force_opaque_mask = force_opaque_mask,
+		/* [snow-glass] */
+		.snow_enabled = scene->snow.enabled,
+		.snow_time = scene->snow.time,
+		.snow_intensity = scene->snow.intensity,
+		.snow_frost = scene->snow.frost_strength,
+		.snow_cap = scene->snow.snow_cap,
+		.snow_cap_height = scene->snow.snow_cap_height * data->scale,
 	};
 	if (mask_texture != NULL && mask_src != NULL) {
 		const struct wlr_fbox *src = mask_src;
@@ -2671,6 +2678,59 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 				}
 			}
 		}
+		/* [snow-glass-tex] snow cap & corner frost on toplevel windows & SSD titlebars */
+		bool snow_win_on = false;
+		float snow_win_seed = 9.7f;
+		float snow_win_geom[4] = { 0.0f, 0.0f, (float)dst_box.width, (float)dst_box.height };
+		if (data->output->scene->snow.enabled &&
+				(data->output->scene->snow.snow_cap || data->output->scene->snow.frost_strength > 0.001f)) {
+			if (scene_buffer->paper_ssd_titlebar && dst_box.width >= 120 && dst_box.height >= 12) {
+				snow_win_on = true;
+				snow_win_seed = (float)(((uintptr_t)scene_buffer >> 4) % 997) * 0.31f + 5.3f;
+				snow_win_geom[0] = 0.0f;
+				snow_win_geom[1] = 0.0f;
+				snow_win_geom[2] = (float)dst_box.width;
+				snow_win_geom[3] = (float)dst_box.height + 64.0f;
+			} else if (rain_surf && rain_surf->surface && dst_box.width >= 64 && dst_box.height >= 48) {
+				struct wlr_surface *root_surf = wlr_surface_get_root_surface(rain_surf->surface);
+				struct wlr_xdg_toplevel *tl = root_surf ? wlr_xdg_toplevel_try_from_wlr_surface(root_surf) : NULL;
+				if (tl && !tl->current.fullscreen) {
+					int sub_x = 0, sub_y = 0;
+					struct wlr_surface *cur = rain_surf->surface;
+					while (cur && cur != root_surf) {
+						struct wlr_subsurface *sub = wlr_subsurface_try_from_wlr_surface(cur);
+						if (!sub) break;
+						sub_x += sub->current.x;
+						sub_y += sub->current.y;
+						cur = sub->parent;
+					}
+					float sx = (rain_surf->surface->current.width > 0)
+						? ((float)dst_box.width / (float)rain_surf->surface->current.width)
+						: data->output->output->scale;
+					float sy = (rain_surf->surface->current.height > 0)
+						? ((float)dst_box.height / (float)rain_surf->surface->current.height)
+						: data->output->output->scale;
+					struct wlr_box geo = tl->base->geometry;
+					int gw_l = geo.width > 0 ? geo.width : root_surf->current.width;
+					int gh_l = geo.height > 0 ? geo.height : root_surf->current.height;
+					if (gw_l >= 140 && gh_l >= 100) {
+						snow_win_on = true;
+						snow_win_seed = (float)(((uintptr_t)root_surf >> 4) % 997) * 0.31f + 2.7f;
+						snow_win_geom[0] = (float)(geo.x - sub_x) * sx;
+						snow_win_geom[1] = (float)(geo.y - sub_y) * sy;
+						snow_win_geom[2] = (float)gw_l * sx;
+						snow_win_geom[3] = (float)gh_l * sy;
+					}
+				} else if (!tl && root_surf && root_surf->role &&
+						root_surf->role->name &&
+						strcmp(root_surf->role->name, "xwayland_surface") == 0 &&
+						(dst_box.width < data->output->output->width - 2 ||
+						 dst_box.height < data->output->output->height - 2)) {
+					snow_win_on = true;
+					snow_win_seed = (float)(((uintptr_t)root_surf >> 4) % 997) * 0.31f + 2.7f;
+				}
+			}
+		}
 		wlr_render_pass_add_texture(data->render_pass, &(struct wlr_render_texture_options) {
 			.texture = texture,
 			.src_box = scene_buffer->src_box,
@@ -2706,6 +2766,24 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 			.rain_bg_intensity = data->output->scene->rain.intensity,
 			.rain_bg_speed = data->output->scene->rain.drop_speed,
 			.rain_bg_wind = tanf(data->output->scene->rain.wind_angle * 0.0174532925f),
+			/* [snow-glass-tex] outdoor falling snow on wallpaper + window snow cap & corner frost */
+			.snow_bg_enabled = data->output->scene->snow.outdoor_snow &&
+				rain_surf != NULL && rain_surf->surface != NULL &&
+				dst_box.width >= 320 && dst_box.height >= 200 &&
+				({ struct wlr_layer_surface_v1 *_ls = wlr_layer_surface_v1_try_from_wlr_surface(
+					wlr_surface_get_root_surface(rain_surf->surface));
+					_ls != NULL && _ls->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND; }),
+			.snow_bg_time = data->output->scene->snow.time,
+			.snow_bg_intensity = data->output->scene->snow.intensity,
+			.snow_bg_speed = data->output->scene->snow.fall_speed,
+			.snow_bg_size_px = data->output->scene->snow.flake_size * data->scale,
+			.snow_bg_wind = tanf(data->output->scene->snow.wind_angle * 0.0174532925f),
+			.snow_win_enabled = snow_win_on,
+			.snow_win_geom = { snow_win_geom[0], snow_win_geom[1], snow_win_geom[2], snow_win_geom[3] },
+			.snow_win_seed = snow_win_seed,
+			.snow_win_frost = data->output->scene->snow.frost_strength,
+			.snow_win_cap = data->output->scene->snow.snow_cap,
+			.snow_win_cap_h = data->output->scene->snow.snow_cap_height * data->scale,
 		});
 
 		struct wlr_scene_output_sample_event sample_event = {
@@ -3987,4 +4065,38 @@ void wlr_scene_set_rain_time(struct wlr_scene *scene, float time_sec) {
 		return;
 	}
 	scene->rain.time = time_sec;
+}
+
+
+/* [snow-glass] */
+void wlr_scene_set_snow_options(struct wlr_scene *scene,
+		const struct wlr_scene_snow_options *options) {
+	if (!scene) {
+		return;
+	}
+	if (!options) {
+		scene->snow = (struct wlr_scene_snow_options){0};
+	} else {
+		float prev_time = scene->snow.time;
+		scene->snow = *options;
+		if (options->time <= 0.0f && prev_time > 0.0f) {
+			scene->snow.time = prev_time;
+		}
+	}
+	if (scene->snow.enabled || scene->snow.outdoor_snow) {
+		scene->direct_scanout = false;
+	}
+	struct wlr_scene_output *output;
+	wl_list_for_each(output, &scene->outputs, link) {
+		wlr_damage_ring_add_whole(&output->damage_ring);
+		wlr_output_schedule_frame(output->output);
+	}
+}
+
+/* [snow-glass] */
+void wlr_scene_set_snow_time(struct wlr_scene *scene, float time_sec) {
+	if (!scene) {
+		return;
+	}
+	scene->snow.time = time_sec;
 }

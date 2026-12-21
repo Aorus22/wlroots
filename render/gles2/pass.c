@@ -245,6 +245,37 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
 
 	glUniform1i(shader->tex, 0);
 	glUniform1f(shader->alpha, alpha);
+	/* [snow-glass-tex] */
+	if (shader->snow_bg_enabled >= 0) {
+		glUniform1f(shader->snow_bg_enabled, options->snow_bg_enabled ? 1.0f : 0.0f);
+		if (options->snow_bg_enabled) {
+			glUniform2f(shader->snow_bg_size, (float)dst_box.width, (float)dst_box.height);
+			glUniform4f(shader->snow_bg_src,
+				(float)src_fbox.x, (float)src_fbox.y,
+				(float)src_fbox.width, (float)src_fbox.height);
+			glUniform1f(shader->snow_bg_time, options->snow_bg_time);
+			glUniform1f(shader->snow_bg_intensity, options->snow_bg_intensity);
+			glUniform1f(shader->snow_bg_speed, options->snow_bg_speed);
+			glUniform1f(shader->snow_bg_size_px, options->snow_bg_size_px);
+			glUniform1f(shader->snow_bg_wind, options->snow_bg_wind);
+		}
+	}
+	if (shader->snow_win_enabled >= 0) {
+		glUniform1f(shader->snow_win_enabled, options->snow_win_enabled ? 1.0f : 0.0f);
+		if (options->snow_win_enabled) {
+			glUniform2f(shader->snow_win_size, (float)dst_box.width, (float)dst_box.height);
+			glUniform4f(shader->snow_win_src,
+				(float)src_fbox.x, (float)src_fbox.y,
+				(float)src_fbox.width, (float)src_fbox.height);
+			glUniform4f(shader->snow_win_geom,
+				options->snow_win_geom[0], options->snow_win_geom[1],
+				options->snow_win_geom[2], options->snow_win_geom[3]);
+			glUniform1f(shader->snow_win_seed, options->snow_win_seed);
+			glUniform1f(shader->snow_win_frost, options->snow_win_frost);
+			glUniform1f(shader->snow_win_cap, options->snow_win_cap ? 1.0f : 0.0f);
+			glUniform1f(shader->snow_win_cap_h, options->snow_win_cap_h);
+		}
+	}
 	/* [rain-glass-bg] */
 	if (shader->rain_bg_enabled >= 0) {
 		glUniform1f(shader->rain_bg_enabled, options->rain_bg_enabled ? 1.0f : 0.0f);
