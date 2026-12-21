@@ -1149,7 +1149,8 @@ static void scene_render_blur_ex(struct wlr_scene *scene,
 		const struct wlr_fbox *mask_src,
 		const struct wlr_box *glass_box,
 		const struct render_data *data, const pixman_region32_t *region, bool apply_lens,
-		bool force_opaque_mask, float corner_top_radius, float corner_bottom_radius) {
+		bool force_opaque_mask, float corner_top_radius, float corner_bottom_radius,
+		bool circular_glass) {
 	if (data->capturing_blur_source) {
 		return;
 	}
@@ -1257,7 +1258,9 @@ static void scene_render_blur_ex(struct wlr_scene *scene,
 		.rim_dynamic = (apply_lens && scene->blur.edge_highlights) ? scene->blur.rim_dynamic : 0.0f,
 		.meniscus = (apply_lens && scene->blur.edge_highlights) ? scene->blur.meniscus : 0.0f,
 		.top_sheen = scene->blur.top_sheen,
-		.corner_radius = scene->blur.corner_radius * data->scale,
+		.corner_radius = circular_glass && glass_box
+			? 0.5f * fminf(glass_box->width, glass_box->height)
+			: scene->blur.corner_radius * data->scale,
 	};
 	if (mask_texture != NULL && mask_src != NULL) {
 		const struct wlr_fbox *src = mask_src;
@@ -1293,7 +1296,7 @@ static void scene_render_blur(struct wlr_scene *scene,
 		const struct render_data *data, const pixman_region32_t *region, bool apply_lens,
 		bool force_opaque_mask) {
 	scene_render_blur_ex(scene, mask_texture, mask_node_box, mask_src, glass_box,
-		data, region, apply_lens, force_opaque_mask, 0.0f, 0.0f);
+		data, region, apply_lens, force_opaque_mask, 0.0f, 0.0f, false);
 }
 
 /* Client surface wrapper: the client texture doubles as the alpha mask. */
@@ -1362,8 +1365,13 @@ static void scene_surface_render_blur(struct wlr_scene *scene,
 				tahoe_tl->current.tiled != 0)) {
 		corner_top_radius = -1.0f;
 	}
+	// Only explicitly circular layer surfaces override the global glass radius.
+	struct wlr_layer_surface_v1 *layer =
+		wlr_layer_surface_v1_try_from_wlr_surface(scene_surface->surface);
+	bool circular_glass = layer && layer->namespace &&
+		strcmp(layer->namespace, "dms:osd-circle") == 0;
 	scene_render_blur_ex(scene, blur_mask, &surf, &src, glass_box, data, region,
-		true, force_opaque_mask, corner_top_radius, corner_bottom_radius);
+		true, force_opaque_mask, corner_top_radius, corner_bottom_radius, circular_glass);
 }
 
 /*
@@ -2824,8 +2832,27 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 					if (!pixman_region32_empty(&blur_region)) {
 						struct wlr_surface *br_root = wlr_surface_get_root_surface(scene_surface->surface);
 						if (!force_trans || !scene_rain_root_already_blurred(data->output->scene, br_root)) {
+							/* [tahoe-glass] expand integer wl_region scissor by 2px (clamped
+							 * to glass_box) so glScissor never bites notches out of the
+							 * shader's analytic SDF anti-aliased rounded corners. */
+							pixman_region32_t scissor_region;
+							pixman_region32_init(&scissor_region);
+							if (data->output->scene->blur.corner_radius > 0.5f &&
+									(data->output->scene->blur.clear_glass ||
+									data->output->scene->blur.rim_dynamic > 0.001f)) {
+								pixman_region32_copy(&scissor_region, &blur_region);
+								wlr_region_expand(&scissor_region, &scissor_region, 2);
+								pixman_region32_intersect_rect(&scissor_region,
+									&scissor_region, glass_box.x, glass_box.y,
+									glass_box.width, glass_box.height);
+								pixman_region32_intersect(&scissor_region,
+									&scissor_region, &render_region);
+							} else {
+								pixman_region32_copy(&scissor_region, &blur_region);
+							}
 							scene_surface_render_blur(data->output->scene,
-								scene_surface, texture, &glass_box, data, &blur_region, force_trans);
+								scene_surface, texture, &glass_box, data, &scissor_region, force_trans);
+							pixman_region32_fini(&scissor_region);
 						}
 					}
 				}

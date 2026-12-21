@@ -467,6 +467,15 @@ void main() {
 		: boxSDF(centered, sdf_half);
 	float dist_from_edge = max(-sd, 0.0);
 
+	/* [tahoe-glass] analytic SDF anti-aliasing on rounded glass corners & edges
+	 * (Hyprland/SceneFX style: never rely on non-AA integer wl_region strips). */
+	if (tahoe_mode && sdf_r > 0.5 && !ssd_joined) {
+		glass_alpha *= (1.0 - smoothstep(-0.75, 0.75, sd));
+		if (glass_alpha <= 0.001) {
+			discard;
+		}
+	}
+
 	vec2 uv = (dst_local + src_origin) / src_size;
 
 	float thickness_px = max(thickness, 0.0);
@@ -653,7 +662,10 @@ void main() {
 		float spec_d = p_hi + 0.58 * p_lo;
 		float hair = exp(-dist_from_edge / 0.85);
 		float glow = exp(-dist_from_edge / 3.0) * 0.14 * spec_d;
-		float edge_hi = (hair * (0.16 + 0.95 * spec_d) + glow) * specular * dyn_k;
+		float rim_aa = (sdf_r > 0.5 && !ssd_joined)
+			? (1.0 - smoothstep(-0.75, 0.25, sd))
+			: 1.0;
+		float edge_hi = (hair * (0.16 + 0.95 * spec_d) + glow) * specular * dyn_k * rim_aa;
 		vec3 rim_col = mix(vec3(0.98, 0.99, 1.0),
 			clamp(color * 1.45 + 0.55, 0.0, 1.0), dyn_k * 0.55);
 		color += edge_hi * rim_col;
