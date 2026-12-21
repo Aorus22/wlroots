@@ -1144,7 +1144,10 @@ void scene_node_damage(struct wlr_scene_node *node,
 		const pixman_region32_t *region) {
 	pixman_region32_t damage;
 	pixman_region32_init(&damage);
-	pixman_region32_copy(&damage, region);
+
+	double h_scale, v_scale;
+	scene_node_get_scale(node, &h_scale, &v_scale);
+	wlr_region_scale_xy(&damage, region, h_scale, v_scale);
 
 	int x, y;
 	if (wlr_scene_node_coords(node, &x, &y)) {
@@ -1776,6 +1779,9 @@ void wlr_scene_buffer_set_buffer_with_options(struct wlr_scene_buffer *scene_buf
 	wlr_fbox_transform(&box, &box, scene_buffer->transform,
 		buffer->width, buffer->height);
 
+	double h_scale, v_scale;
+	scene_node_get_scale(&scene_buffer->node, &h_scale, &v_scale);
+
 	float scale_x, scale_y;
 	if (scene_buffer->dst_width || scene_buffer->dst_height) {
 		scale_x = scene_buffer->dst_width / box.width;
@@ -1784,6 +1790,8 @@ void wlr_scene_buffer_set_buffer_with_options(struct wlr_scene_buffer *scene_buf
 		scale_x = buffer->width / box.width;
 		scale_y = buffer->height / box.height;
 	}
+	scale_x *= h_scale;
+	scale_y *= v_scale;
 
 	pixman_region32_t trans_damage;
 	pixman_region32_init(&trans_damage);
@@ -1827,7 +1835,8 @@ void wlr_scene_buffer_set_buffer_with_options(struct wlr_scene_buffer *scene_buf
 		pixman_region32_init(&cull_region);
 		pixman_region32_copy(&cull_region, &scene_buffer->node.visible);
 		scale_region(&cull_region, output_scale, true);
-		pixman_region32_translate(&cull_region, -lx * output_scale, -ly * output_scale);
+		pixman_region32_translate(&cull_region,
+			-(int)round(lx * output_scale), -(int)round(ly * output_scale));
 		pixman_region32_intersect(&output_damage, &output_damage, &cull_region);
 		pixman_region32_fini(&cull_region);
 
