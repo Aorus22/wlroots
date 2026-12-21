@@ -184,6 +184,7 @@ struct wlr_scene {
 	struct wlr_color_manager_v1 *color_manager_v1;
 
 	bool restack_xwayland_surfaces;
+	bool transparent_background;
 
 	struct {
 		struct wl_listener linux_dmabuf_v1_destroy;

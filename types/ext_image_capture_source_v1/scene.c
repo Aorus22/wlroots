@@ -1,3 +1,4 @@
+#include <drm_fourcc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wlr/backend/interface.h>
@@ -277,9 +278,13 @@ struct wlr_ext_image_capture_source_v1 *wlr_ext_image_capture_source_v1_create_w
 	snprintf(name, sizeof(name), "CAPTURE-%zu", output_num);
 	wlr_output_set_name(&source->output, name);
 
+	struct wlr_scene *scene = scene_node_get_root(node);
+	if (scene->transparent_background) {
+		source->output.render_format = DRM_FORMAT_ARGB8888;
+	}
+
 	wlr_output_init_render(&source->output, allocator, renderer);
 
-	struct wlr_scene *scene = scene_node_get_root(node);
 	source->scene_output = wlr_scene_output_create(scene, &source->output);
 
 	source->node_destroy.notify = source_handle_node_destroy;
