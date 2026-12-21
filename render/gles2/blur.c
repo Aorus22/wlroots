@@ -409,6 +409,7 @@ void gles2_render_pass_add_blur(struct wlr_gles2_render_pass *pass,
 		glUniform1f(shader->rain_intensity, options->rain_intensity);
 		glUniform1f(shader->rain_drop_size, options->rain_drop_size);
 		glUniform1f(shader->rain_drop_speed, options->rain_drop_speed);
+		glUniform1f(shader->force_opaque_mask, options->force_opaque_mask ? 1.0f : 0.0f);
 	}
 	glUniformMatrix3fv(shader->tex_proj, 1, GL_FALSE, identity_matrix);
 	set_proj_matrix(shader->proj, pass->projection_matrix, &dst);

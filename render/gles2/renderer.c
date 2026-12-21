@@ -805,6 +805,7 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->blur.composite.rain_intensity = glGetUniformLocation(prog, "rain_intensity");
 	renderer->blur.composite.rain_drop_size = glGetUniformLocation(prog, "rain_drop_size");
 	renderer->blur.composite.rain_drop_speed = glGetUniformLocation(prog, "rain_drop_speed");
+	renderer->blur.composite.force_opaque_mask = glGetUniformLocation(prog, "force_opaque_mask");
 
 	pop_gles2_debug(renderer);
 

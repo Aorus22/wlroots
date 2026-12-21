@@ -136,6 +136,10 @@ struct wlr_scene_blur_options {
 	float tint_strength;
 	/* Blend between unblurred (0.0) and blurred (1.0) backdrop. */
 	float strength;
+	/* [force-transparency] */
+	bool force_transparency;
+	float force_opacity;
+	bool skip_maximized;
 	/*
 	 * Layer-shell namespaces that always get backdrop blur, even when the
 	 * client declares no ext-background-effect region. The client's alpha

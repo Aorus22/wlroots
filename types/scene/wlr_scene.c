@@ -707,6 +707,107 @@ static bool scene_surface_blur_by_app_id(struct wlr_scene *scene,
  * translate. Rotated buffers/outputs are skipped for now.
  */
 /* [rain-glass] backdrop effect & occlusion helpers */
+/* [force-transparency] check whether an SSD titlebar belongs to a maximized window */
+static bool scene_tree_has_maximized_toplevel(struct wlr_scene_tree *tree, int depth) {
+	if (!tree || depth > 4) {
+		return false;
+	}
+	struct wlr_scene_node *child;
+	wl_list_for_each(child, &tree->children, link) {
+		if (!child->enabled) {
+			continue;
+		}
+		if (child->type == WLR_SCENE_NODE_BUFFER) {
+			struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(
+				wlr_scene_buffer_from_node(child));
+			if (ss && ss->surface) {
+				struct wlr_surface *root = wlr_surface_get_root_surface(ss->surface);
+				struct wlr_xdg_toplevel *tl = root ?
+					wlr_xdg_toplevel_try_from_wlr_surface(root) : NULL;
+				if (tl && tl->current.maximized) {
+					return true;
+				}
+			}
+		} else if (child->type == WLR_SCENE_NODE_TREE ||
+				child->type == WLR_SCENE_NODE_TRANSFORM) {
+			if (scene_tree_has_maximized_toplevel((struct wlr_scene_tree *)child, depth + 1)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+static bool scene_buffer_is_force_transparent_ssd(const struct wlr_scene *scene,
+		struct wlr_scene_buffer *scene_buffer,
+		const struct render_data *data, const struct wlr_box *dst_box) {
+	if (!scene || !scene->blur.force_transparency || scene->blur.force_opacity >= 0.995f) {
+		return false;
+	}
+	if (!scene_buffer || !scene_buffer->backdrop_blur) {
+		return false;
+	}
+	if (scene->blur.skip_maximized) {
+		if (data && dst_box && dst_box->width >= data->trans_width - 2) {
+			return false;
+		}
+		/* Walk up titlebar subtree -> titlebar tree -> ssd tree -> view scene_tree */
+		struct wlr_scene_tree *parent = scene_buffer->node.parent;
+		for (int i = 0; i < 4 && parent != NULL; i++) {
+			if (&parent->node == &scene->tree.node) {
+				break;
+			}
+			if (scene_tree_has_maximized_toplevel(parent, 0)) {
+				return false;
+			}
+			parent = parent->node.parent;
+		}
+	}
+	return true;
+}
+
+/* [force-transparency] check whether a scene surface should receive compositor force transparency */
+static bool scene_surface_is_force_transparent(const struct wlr_scene *scene,
+		struct wlr_scene_surface *scene_surface,
+		const struct render_data *data, const struct wlr_box *dst_box) {
+	if (!scene || !scene->blur.force_transparency || scene->blur.force_opacity >= 0.995f) {
+		return false;
+	}
+	if (!scene_surface || !scene_surface->surface) {
+		return false;
+	}
+	if (dst_box && (dst_box->width < 48 || dst_box->height < 36)) {
+		return false;
+	}
+	struct wlr_surface *root_surf = wlr_surface_get_root_surface(scene_surface->surface);
+	if (!root_surf) {
+		return false;
+	}
+	struct wlr_xdg_toplevel *tl = wlr_xdg_toplevel_try_from_wlr_surface(root_surf);
+	if (tl) {
+		if (tl->current.fullscreen) {
+			return false;
+		}
+		if (scene->blur.skip_maximized && tl->current.maximized) {
+			return false;
+		}
+		struct wlr_box geo = tl->base->geometry;
+		int gw = geo.width > 0 ? geo.width : root_surf->current.width;
+		int gh = geo.height > 0 ? geo.height : root_surf->current.height;
+		return gw >= 120 && gh >= 80;
+	}
+	if (root_surf->role && root_surf->role->name &&
+			strcmp(root_surf->role->name, "xwayland_surface") == 0) {
+		if (data && dst_box &&
+				dst_box->width >= data->trans_width - 2 &&
+				dst_box->height >= data->trans_height - 2) {
+			return false;
+		}
+		return true;
+	}
+	return false;
+}
+
 static bool scene_has_backdrop_effect(const struct wlr_scene *scene) {
 	return scene && ((scene->blur.passes > 0 && scene->blur.strength > 0.0f) ||
 		scene->rain.enabled);
@@ -770,12 +871,15 @@ static bool scene_surface_blur_region(struct wlr_scene *scene,
 		if (scene_rain_root_is_occluded(scene, blur_root)) {
 			return false;
 		}
-		if (scene_surface->buffer->buffer_is_opaque) {
-			return false;
-		}
-		if (!scene_surface_blur_by_namespace(scene, scene_surface) &&
-				!scene_surface_blur_by_app_id(scene, scene_surface)) {
-			return false;
+		bool forced = scene_surface_is_force_transparent(scene, scene_surface, data, dst_box);
+		if (!forced) {
+			if (scene_surface->buffer->buffer_is_opaque) {
+				return false;
+			}
+			if (!scene_surface_blur_by_namespace(scene, scene_surface) &&
+					!scene_surface_blur_by_app_id(scene, scene_surface)) {
+				return false;
+			}
 		}
 	}
 
@@ -901,7 +1005,8 @@ static void scene_render_blur(struct wlr_scene *scene,
 		const struct wlr_box *mask_node_box,
 		const struct wlr_fbox *mask_src,
 		const struct wlr_box *glass_box,
-		const struct render_data *data, const pixman_region32_t *region, bool apply_lens) {
+		const struct render_data *data, const pixman_region32_t *region, bool apply_lens,
+		bool force_opaque_mask) {
 	pixman_box32_t *extents = pixman_region32_extents((pixman_region32_t *)region);
 
 	static int blur_debug = -1;
@@ -990,6 +1095,7 @@ static void scene_render_blur(struct wlr_scene *scene,
 		.rain_intensity = scene->rain.intensity,
 		.rain_drop_size = scene->rain.drop_size * data->scale,
 		.rain_drop_speed = scene->rain.drop_speed,
+		.force_opaque_mask = force_opaque_mask,
 	};
 	if (mask_texture != NULL && mask_src != NULL) {
 		const struct wlr_fbox *src = mask_src;
@@ -1015,7 +1121,8 @@ static void scene_surface_render_blur(struct wlr_scene *scene,
 		struct wlr_scene_surface *scene_surface,
 		struct wlr_texture *mask_texture,
 		const struct wlr_box *glass_box,
-		const struct render_data *data, const pixman_region32_t *region) {
+		const struct render_data *data, const pixman_region32_t *region,
+		bool force_opaque_mask) {
 	struct wlr_fbox src = scene_surface->buffer->src_box;
 	if (wlr_fbox_empty(&src)) {
 		src = (struct wlr_fbox){
@@ -1034,7 +1141,7 @@ static void scene_surface_render_blur(struct wlr_scene *scene,
 	surf.y -= data->logical.y;
 	transform_output_box(&surf, data);
 
-	scene_render_blur(scene, mask_texture, &surf, &src, glass_box, data, region, true);
+	scene_render_blur(scene, mask_texture, &surf, &src, glass_box, data, region, true, force_opaque_mask);
 }
 
 /*
@@ -1053,6 +1160,53 @@ static void scene_output_expand_blur_damage(struct wlr_scene_output *scene_outpu
 	if (!scene_has_backdrop_effect(scene_output->scene) ||
 			pixman_region32_empty(&data->damage)) {
 		return;
+	}
+
+	/* [force-transparency] skip redundant blur/rain passes on toplevel windows fully covered
+	 * by another force-transparent toplevel above them (list[] is top-to-bottom) */
+	if (scene_output->scene->rain.enabled && scene_output->scene->blur.force_transparency) {
+		pixman_region32_t covered;
+		pixman_region32_init(&covered);
+		for (int i = 0; i < list_len; i++) {
+			struct wlr_scene_node *node = list[i].node;
+			if (node->type != WLR_SCENE_NODE_BUFFER || scene_node_transform_opacity(node) < 0.99f) {
+				continue;
+			}
+			struct wlr_scene_buffer *sb = wlr_scene_buffer_from_node(node);
+			struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(sb);
+			if (!ss || !ss->surface) {
+				continue;
+			}
+			struct wlr_surface *rs = wlr_surface_get_root_surface(ss->surface);
+			if (!rs || ss->surface != rs) {
+				continue;
+			}
+			struct wlr_box dbox;
+			scene_node_get_extents(node, &dbox);
+			dbox.x -= data->logical.x;
+			dbox.y -= data->logical.y;
+			transform_output_box(&dbox, data);
+			if (!scene_surface_is_force_transparent(scene_output->scene, ss, data, &dbox)) {
+				continue;
+			}
+			pixman_region32_t self_reg;
+			pixman_region32_init_rect(&self_reg, dbox.x, dbox.y, dbox.width, dbox.height);
+			pixman_region32_intersect_rect(&self_reg, &self_reg, 0, 0, data->trans_width, data->trans_height);
+			pixman_region32_t uncovered;
+			pixman_region32_init(&uncovered);
+			pixman_region32_subtract(&uncovered, &self_reg, &covered);
+			if (pixman_region32_empty(&uncovered)) {
+				if (!scene_rain_root_is_occluded(scene_output->scene, rs) &&
+						scene_output->scene->rain_skip_blur_len < 32) {
+					scene_output->scene->rain_skip_blur_roots[scene_output->scene->rain_skip_blur_len++] = rs;
+				}
+			} else {
+				pixman_region32_union(&covered, &covered, &self_reg);
+			}
+			pixman_region32_fini(&uncovered);
+			pixman_region32_fini(&self_reg);
+		}
+		pixman_region32_fini(&covered);
 	}
 
 	pixman_region32_t orig_damage;
@@ -1177,7 +1331,10 @@ void wlr_scene_set_blur_options(struct wlr_scene *scene,
 	 * composition, and toggling scanout on/off around them causes visible
 	 * flicker, so keep composition on while blur is enabled.
 	 */
-	if (options->passes > 0) {
+	/* [force-transparency] */
+	bool ft_active = options->force_transparency && options->force_opacity < 0.995f;
+	scene->calculate_visibility = !(scene->paper.enabled || ft_active);
+	if (options->passes > 0 || ft_active) {
 		scene->direct_scanout = false;
 	}
 
@@ -2323,7 +2480,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 				dst_box.x, dst_box.y, dst_box.width, dst_box.height);
 			if (!pixman_region32_empty(&clip)) {
 				scene_render_blur(data->output->scene, NULL, NULL,
-					NULL, &dst_box, data, &clip, true);
+					NULL, &dst_box, data, &clip, true, false);
 			}
 			pixman_region32_fini(&clip);
 		}
@@ -2342,20 +2499,40 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 	case WLR_SCENE_NODE_BUFFER:;
 		struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
 		float opacity = scene_buffer->opacity * transform_opacity;
-		/* [rain-glass] */
+		/* [force-transparency] compositor force transparency for toplevel windows & SSD titlebars */
 		struct wlr_scene_surface *rain_surf = wlr_scene_surface_try_from_buffer(scene_buffer);
+		bool force_trans = rain_surf != NULL &&
+			scene_surface_is_force_transparent(data->output->scene, rain_surf, data, &dst_box);
+		bool force_ssd = rain_surf == NULL &&
+			scene_buffer_is_force_transparent_ssd(data->output->scene, scene_buffer, data, &dst_box);
+		if (force_trans || force_ssd) {
+			opacity *= data->output->scene->blur.force_opacity;
+		}
 
 		if (scene_buffer->is_single_pixel_buffer) {
+			/* [force-transparency] backdrop blur behind forced-transparent single-pixel surfaces */
+			if (force_trans && transform_opacity >= 0.99f && scene_has_backdrop_effect(data->output->scene)) {
+				pixman_region32_t spb_clip;
+				pixman_region32_init(&spb_clip);
+				pixman_region32_intersect_rect(&spb_clip, &render_region,
+					dst_box.x, dst_box.y, dst_box.width, dst_box.height);
+				if (!pixman_region32_empty(&spb_clip)) {
+					scene_render_blur(data->output->scene, NULL, NULL,
+						NULL, &dst_box, data, &spb_clip, true, true);
+				}
+				pixman_region32_fini(&spb_clip);
+			}
+			float spb_scale = force_trans ? (transform_opacity * data->output->scene->blur.force_opacity) : transform_opacity;
 			// Render the buffer as a rect, this is likely to be more efficient
 			wlr_render_pass_add_rect(data->render_pass, &(struct wlr_render_rect_options){
 				.box = dst_box,
 				.color = {
 					.r = (float)scene_buffer->single_pixel_buffer_color[0] /
-						(float)UINT32_MAX * transform_opacity,
+						(float)UINT32_MAX * spb_scale,
 					.g = (float)scene_buffer->single_pixel_buffer_color[1] /
-						(float)UINT32_MAX * transform_opacity,
+						(float)UINT32_MAX * spb_scale,
 					.b = (float)scene_buffer->single_pixel_buffer_color[2] /
-						(float)UINT32_MAX * transform_opacity,
+						(float)UINT32_MAX * spb_scale,
 					.a = (float)scene_buffer->single_pixel_buffer_color[3] /
 						(float)UINT32_MAX * opacity,
 				},
@@ -2389,12 +2566,15 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 					pixman_region32_intersect(&blur_region, &blur_region,
 						&render_region);
 					if (!pixman_region32_empty(&blur_region)) {
-						scene_surface_render_blur(data->output->scene,
-							scene_surface, texture, &glass_box, data, &blur_region);
+						struct wlr_surface *br_root = wlr_surface_get_root_surface(scene_surface->surface);
+						if (!force_trans || !scene_rain_root_already_blurred(data->output->scene, br_root)) {
+							scene_surface_render_blur(data->output->scene,
+								scene_surface, texture, &glass_box, data, &blur_region, force_trans);
+						}
 					}
 				}
 				pixman_region32_fini(&blur_region);
-			} else if (scene_buffer->backdrop_blur && data->output->scene->blur.passes > 0 && data->output->scene->blur.strength > 0.0f) {
+			} else if (scene_buffer->backdrop_blur && scene_has_backdrop_effect(data->output->scene)) {
 				pixman_region32_t clip;
 				pixman_region32_init(&clip);
 				pixman_region32_intersect_rect(&clip, &render_region,
@@ -2412,7 +2592,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 					src.width /= texture->width;
 					src.height /= texture->height;
 					scene_render_blur(data->output->scene, texture, &dst_box,
-						&src, &dst_box, data, &clip, false);
+						&src, &dst_box, data, &clip, false, force_ssd);
 				}
 				pixman_region32_fini(&clip);
 			}
@@ -2500,7 +2680,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 			.alpha = &opacity,
 			.filter_mode = scene_buffer->filter_mode,
 			.blend_mode = !data->output->scene->calculate_visibility ||
-					(paper_on || !pixman_region32_empty(&opaque)) ?
+					(paper_on || force_trans || force_ssd || !pixman_region32_empty(&opaque)) ?
 				WLR_RENDER_BLEND_MODE_PREMULTIPLIED : WLR_RENDER_BLEND_MODE_NONE,
 			.transfer_function = scene_buffer->transfer_function,
 			.primaries = scene_buffer->primaries != 0 ? &primaries : NULL,
@@ -3763,7 +3943,7 @@ void wlr_scene_set_paper_options(struct wlr_scene *scene,
 		return;
 	}
 	scene->paper = *options;
-	scene->calculate_visibility = !options->enabled;
+	scene->calculate_visibility = !(options->enabled || (scene->blur.force_transparency && scene->blur.force_opacity < 0.995f));
 }
 
 /* [paper-mode] */
@@ -3790,7 +3970,7 @@ void wlr_scene_set_rain_options(struct wlr_scene *scene,
 			scene->rain.time = prev_time;
 		}
 	}
-	scene->calculate_visibility = !scene->paper.enabled;
+	scene->calculate_visibility = !(scene->paper.enabled || (scene->blur.force_transparency && scene->blur.force_opacity < 0.995f));
 	if (scene->rain.enabled || scene->rain.outdoor_rain) {
 		scene->direct_scanout = false;
 	}

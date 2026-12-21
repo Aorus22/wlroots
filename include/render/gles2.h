@@ -102,6 +102,7 @@ struct wlr_gles2_blur_composite_shader {
 	GLint rain_intensity;
 	GLint rain_drop_size;
 	GLint rain_drop_speed;
+	GLint force_opaque_mask;
 };
 
 // One intermediate blur level: an RGBA8 texture and its FBO. Levels are

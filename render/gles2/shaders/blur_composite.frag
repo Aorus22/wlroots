@@ -63,6 +63,7 @@ uniform float rain_time;
 uniform float rain_intensity;
 uniform float rain_drop_size;
 uniform float rain_drop_speed;
+uniform float force_opaque_mask;
 
 /* [rain-glass] procedural animated raindrops + wet trails on frosted glass */
 float rainHash12(vec2 p) {
@@ -237,7 +238,8 @@ void main() {
 			mask_src.xy + v_texcoord * mask_src.zw).a;
 		// Skip pixels outside the surface (a == 0) and fully opaque pixels
 		// (a == 1) that the client surface immediately overwrites on top.
-		if (a <= 0.002 || a >= 0.996) {
+		/* [force-transparency] keep opaque pixels when compositor forces window transparency */
+		if (a <= 0.002 || (force_opaque_mask < 0.5 && a >= 0.996)) {
 			discard;
 		}
 		glass_alpha = smoothstep(0.0, 0.7, a);

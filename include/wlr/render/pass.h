@@ -248,6 +248,7 @@ struct wlr_render_blur_options {
 	float rain_intensity;
 	float rain_drop_size;
 	float rain_drop_speed;
+	bool force_opaque_mask;
 };
 
 /**
