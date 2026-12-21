@@ -130,6 +130,15 @@ struct wlr_gles2_blur_composite_shader {
 	GLint opaque_glass;
 	GLint corner_top_radius;
 	GLint corner_bottom_radius;
+	/* [tahoe-glass] */
+	GLint clear_glass;
+	GLint adaptive_tint;
+	GLint adaptive_darken;
+	GLint rim_crispness;
+	GLint rim_dynamic;
+	GLint meniscus;
+	GLint top_sheen;
+	GLint corner_radius;
 	/* [snow-glass] */
 	GLint snow_enabled;
 	GLint snow_time;

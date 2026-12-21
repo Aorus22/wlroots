@@ -271,6 +271,15 @@ struct wlr_render_blur_options {
 	bool opaque_glass;
 	float corner_top_radius;
 	float corner_bottom_radius;
+	/* [tahoe-glass] */
+	bool clear_glass;
+	float adaptive_tint;
+	float adaptive_darken;
+	float rim_crispness;
+	float rim_dynamic;
+	float meniscus;
+	float top_sheen;
+	float corner_radius;
 	/* [snow-glass] */
 	bool snow_enabled;
 	float snow_time;

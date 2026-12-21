@@ -426,6 +426,15 @@ struct wlr_scene *wlr_scene_create(void) {
 		.inner_shadow_spread = -5.0f,
 		.inner_shadow_color = { 1.0f, 1.0f, 1.0f, 1.0f },
 		.refraction = 0.0f,
+		/* [tahoe-glass] */
+		.clear_glass = false,
+		.adaptive_tint = 0.0f,
+		.adaptive_darken = 0.0f,
+		.rim_crispness = 0.0f,
+		.rim_dynamic = 0.0f,
+		.meniscus = 0.0f,
+		.top_sheen = 0.0f,
+		.corner_radius = 0.0f,
 	};
 
 	const char *debug_damage_options[] = {
@@ -1078,13 +1087,16 @@ static int
 blur_copy_expand(const struct wlr_scene *scene, float scale, bool apply_lens) {
 	float reach = (scene->blur.radius * 2.5f + 16.0f) * scale;
 	if (apply_lens && scene->blur.refraction > 0.0f) {
-		float lens = scene->blur.thickness * scale * 1.5f;
-		if (lens > reach) {
-			reach = lens;
+		float sr = scene->blur.scale_ratio > 0.0f ? scene->blur.scale_ratio : 1.0f;
+		if (sr > 2.0f) {
+			sr = 2.0f;
 		}
+		float lens = scene->blur.thickness * scale * sr *
+			scene->blur.refraction * 1.25f;
+		reach += lens;
 	}
 	int expand = (int)ceilf(reach) + 4;
-	return expand > 160 ? 160 : expand;
+	return expand > 192 ? 192 : expand;
 }
 
 static void
@@ -1237,6 +1249,15 @@ static void scene_render_blur_ex(struct wlr_scene *scene,
 		.snow_frost = scene->snow.frost_strength,
 		.snow_cap = scene->snow.snow_cap,
 		.snow_cap_height = scene->snow.snow_cap_height * data->scale,
+		/* [tahoe-glass] */
+		.clear_glass = scene->blur.clear_glass,
+		.adaptive_tint = scene->blur.adaptive_tint,
+		.adaptive_darken = scene->blur.adaptive_darken,
+		.rim_crispness = apply_lens ? scene->blur.rim_crispness : 0.0f,
+		.rim_dynamic = (apply_lens && scene->blur.edge_highlights) ? scene->blur.rim_dynamic : 0.0f,
+		.meniscus = (apply_lens && scene->blur.edge_highlights) ? scene->blur.meniscus : 0.0f,
+		.top_sheen = scene->blur.top_sheen,
+		.corner_radius = scene->blur.corner_radius * data->scale,
 	};
 	if (mask_texture != NULL && mask_src != NULL) {
 		const struct wlr_fbox *src = mask_src;
@@ -1331,6 +1352,16 @@ static void scene_surface_render_blur(struct wlr_scene *scene,
 			blur_mask = NULL;
 		}
 	}
+	/* [tahoe-glass] Mark maximized/fullscreen/tiled toplevels as squared
+	 * (corner_top_radius = -1) so Tahoe Clear does not apply rounded corners
+	 * or a top-edge glass rim right underneath a squared SSD titlebar. */
+	struct wlr_xdg_toplevel *tahoe_tl = root ?
+		wlr_xdg_toplevel_try_from_wlr_surface(root) : NULL;
+	if (tahoe_tl != NULL && corner_top_radius <= 0.5f && corner_bottom_radius <= 0.5f &&
+			(tahoe_tl->current.maximized || tahoe_tl->current.fullscreen ||
+				tahoe_tl->current.tiled != 0)) {
+		corner_top_radius = -1.0f;
+	}
 	scene_render_blur_ex(scene, blur_mask, &surf, &src, glass_box, data, region,
 		true, force_opaque_mask, corner_top_radius, corner_bottom_radius);
 }
@@ -1412,10 +1443,17 @@ static void scene_output_expand_blur_damage(struct wlr_scene_output *scene_outpu
 		return;
 	}
 
-	pixman_region32_t orig_damage;
-	pixman_region32_init(&orig_damage);
-	pixman_region32_copy(&orig_damage, &data->damage);
-
+	/*
+	 * [tahoe-glass] Expand damage to the full blur_reg ± expand (aligned to
+	 * 64px) whenever damage touches a live-backdrop glass node's sampling
+	 * footprint, iterating to a fixed point for neighboring glass nodes.
+	 * Partial-damage sub-rects cause scene_render_blur() to copy src_box
+	 * outside data->damage, reading stale already-composited glass pixels
+	 * from the previous frame and leaving vertical/horizontal tile seams.
+	 */
+	bool expanded = true;
+	for (int pass = 0; pass < 4 && expanded; pass++) {
+		expanded = false;
 	for (int i = 0; i < list_len; i++) {
 		struct wlr_scene_node *node = list[i].node;
 		if (scene_node_transform_opacity(node) < 0.99f) {
@@ -1489,40 +1527,38 @@ static void scene_output_expand_blur_damage(struct wlr_scene_output *scene_outpu
 					be->x1 - expand, be->y1 - expand,
 					(be->x2 - be->x1) + 2 * expand,
 					(be->y2 - be->y1) + 2 * expand);
-				pixman_region32_intersect(&probe, &probe, &orig_damage);
+				pixman_region32_intersect(&probe, &probe, &data->damage);
 				if (!pixman_region32_empty(&probe)) {
-					pixman_box32_t *pe = pixman_region32_extents(&probe);
-					pixman_region32_t affected;
-					pixman_region32_init_rect(&affected,
-						pe->x1 - expand, pe->y1 - expand,
-						(pe->x2 - pe->x1) + 2 * expand,
-						(pe->y2 - pe->y1) + 2 * expand);
-					pixman_region32_intersect(&affected, &affected, &blur_reg);
-					if (!pixman_region32_empty(&affected)) {
-						pixman_box32_t *ae = pixman_region32_extents(&affected);
-						struct wlr_box needed_box = {
-							.x = ae->x1 - expand,
-							.y = ae->y1 - expand,
-							.width = (ae->x2 - ae->x1) + 2 * expand,
-							.height = (ae->y2 - ae->y1) + 2 * expand,
+					struct wlr_box needed_box = {
+						.x = be->x1 - expand,
+						.y = be->y1 - expand,
+						.width = (be->x2 - be->x1) + 2 * expand,
+						.height = (be->y2 - be->y1) + 2 * expand,
+					};
+					blur_align_src_box(&needed_box,
+						data->trans_width, data->trans_height);
+					if (needed_box.width > 0 && needed_box.height > 0) {
+						pixman_box32_t nb = {
+							.x1 = needed_box.x,
+							.y1 = needed_box.y,
+							.x2 = needed_box.x + needed_box.width,
+							.y2 = needed_box.y + needed_box.height,
 						};
-						blur_align_src_box(&needed_box,
-							data->trans_width, data->trans_height);
-						if (needed_box.width > 0 && needed_box.height > 0) {
+						if (pixman_region32_contains_rectangle(
+								&data->damage, &nb) != PIXMAN_REGION_IN) {
 							pixman_region32_union_rect(&data->damage,
 								&data->damage, needed_box.x, needed_box.y,
 								needed_box.width, needed_box.height);
+							expanded = true;
 						}
 					}
-					pixman_region32_fini(&affected);
 				}
 				pixman_region32_fini(&probe);
 			}
 		}
 		pixman_region32_fini(&blur_reg);
 	}
-
-	pixman_region32_fini(&orig_damage);
+	}
 }
 
 void wlr_scene_set_blur_options(struct wlr_scene *scene,

@@ -198,6 +198,15 @@ struct wlr_scene_blur_options {
 	float refraction;
 	/* [mica] */
 	enum wlr_scene_blur_source source;
+	/* [tahoe-glass] */
+	bool clear_glass;
+	float adaptive_tint;
+	float adaptive_darken;
+	float rim_crispness;
+	float rim_dynamic;
+	float meniscus;
+	float top_sheen;
+	float corner_radius;
 };
 
 /* [paper-mode] */

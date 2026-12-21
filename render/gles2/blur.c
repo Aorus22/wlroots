@@ -573,6 +573,31 @@ composite:;
 	if (shader->corner_bottom_radius >= 0) {
 		glUniform1f(shader->corner_bottom_radius, options->corner_bottom_radius);
 	}
+	/* [tahoe-glass] */
+	if (shader->clear_glass >= 0) {
+		glUniform1f(shader->clear_glass, options->clear_glass ? 1.0f : 0.0f);
+	}
+	if (shader->adaptive_tint >= 0) {
+		glUniform1f(shader->adaptive_tint, options->adaptive_tint);
+	}
+	if (shader->adaptive_darken >= 0) {
+		glUniform1f(shader->adaptive_darken, options->adaptive_darken);
+	}
+	if (shader->rim_crispness >= 0) {
+		glUniform1f(shader->rim_crispness, options->rim_crispness);
+	}
+	if (shader->rim_dynamic >= 0) {
+		glUniform1f(shader->rim_dynamic, options->rim_dynamic);
+	}
+	if (shader->meniscus >= 0) {
+		glUniform1f(shader->meniscus, options->meniscus);
+	}
+	if (shader->top_sheen >= 0) {
+		glUniform1f(shader->top_sheen, options->top_sheen);
+	}
+	if (shader->corner_radius >= 0) {
+		glUniform1f(shader->corner_radius, options->corner_radius);
+	}
 	/* [snow-glass] */
 	if (shader->snow_enabled >= 0) {
 		glUniform1f(shader->snow_enabled, options->snow_enabled ? 1.0f : 0.0f);

@@ -878,6 +878,15 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->blur.composite.opaque_glass = glGetUniformLocation(prog, "opaque_glass");
 	renderer->blur.composite.corner_top_radius = glGetUniformLocation(prog, "corner_top_radius");
 	renderer->blur.composite.corner_bottom_radius = glGetUniformLocation(prog, "corner_bottom_radius");
+	/* [tahoe-glass] */
+	renderer->blur.composite.clear_glass = glGetUniformLocation(prog, "clear_glass");
+	renderer->blur.composite.adaptive_tint = glGetUniformLocation(prog, "adaptive_tint");
+	renderer->blur.composite.adaptive_darken = glGetUniformLocation(prog, "adaptive_darken");
+	renderer->blur.composite.rim_crispness = glGetUniformLocation(prog, "rim_crispness");
+	renderer->blur.composite.rim_dynamic = glGetUniformLocation(prog, "rim_dynamic");
+	renderer->blur.composite.meniscus = glGetUniformLocation(prog, "meniscus");
+	renderer->blur.composite.top_sheen = glGetUniformLocation(prog, "top_sheen");
+	renderer->blur.composite.corner_radius = glGetUniformLocation(prog, "corner_radius");
 	/* [snow-glass] */
 	renderer->blur.composite.snow_enabled = glGetUniformLocation(prog, "snow_enabled");
 	renderer->blur.composite.snow_time = glGetUniformLocation(prog, "snow_time");

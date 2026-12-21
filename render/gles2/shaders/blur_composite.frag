@@ -67,6 +67,15 @@ uniform float force_opaque_mask;
 uniform float opaque_glass; /* [mica] */
 uniform float corner_top_radius;
 uniform float corner_bottom_radius;
+/* [tahoe-glass] */
+uniform float clear_glass;
+uniform float adaptive_tint;
+uniform float adaptive_darken;
+uniform float rim_crispness;
+uniform float rim_dynamic;
+uniform float meniscus;
+uniform float top_sheen;
+uniform float corner_radius;
 
 /* [snow-glass] */
 uniform float snow_enabled;
@@ -316,6 +325,11 @@ float boxSDF(vec2 p, vec2 half_size) {
 	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
 }
 
+float roundBoxSDF(vec2 p, vec2 half_size, float r) {
+	vec2 d = abs(p) - (half_size - r);
+	return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+}
+
 float smoothInteriorSDF(vec2 p, vec2 half_size, float k) {
 	vec2 q = abs(p) - half_size;
 	return smax(q.x, q.y, k);
@@ -371,6 +385,27 @@ void main() {
 			}
 			float cov = clamp(a / max(amax, 0.002), 0.0, 1.0);
 			glass_alpha = mix(cov, 1.0, smoothstep(0.0, 0.02, amin));
+		} else if (clear_glass > 0.5) {
+			/* [tahoe-glass] full anti-aliased coverage for low-alpha clear cards,
+			 * while rejecting faint drop-shadow/padding halos (amax < ~0.036) so
+			 * popover shadows never bleed as glass lines across widgets behind them. */
+			vec2 mstep = mask_src.zw / max(dst_size, vec2(1.0));
+			vec2 mbase = mask_src.xy + v_texcoord * mask_src.zw;
+			float amax = a;
+			float amin = a;
+			for (int mi = -1; mi <= 1; mi++) {
+				for (int mj = -1; mj <= 1; mj++) {
+					float na = texture2D(mask, mbase + vec2(float(mi), float(mj)) * mstep).a;
+					amax = max(amax, na);
+					amin = min(amin, na);
+				}
+			}
+			float body_gate = smoothstep(0.020, 0.042, amax);
+			if (body_gate <= 0.001) {
+				discard;
+			}
+			float cov = clamp(a / max(amax, 0.04), 0.0, 1.0);
+			glass_alpha = mix(cov, 1.0, smoothstep(0.020, 0.048, amin)) * body_gate;
 		}
 	}
 
@@ -408,8 +443,29 @@ void main() {
 	float bezel_px = clamp(bezel, 1.0, min(half_size.x, half_size.y) - 1.0);
 	float smooth_k = clamp(bezel_px, 8.0, min(half_size.x, half_size.y));
 
-	float sd = boxSDF(local - half_size, half_size);
-	float dist_from_edge = -sd;
+	/* [tahoe-glass] SSD client surface (flat top joined to titlebar, rounded bottom)
+	 * or squared (maximized/fullscreen/tiled) toplevel (corner_top_radius < 0):
+	 * extend virtual top edge above y=0 so top corners stay square and no glass rim
+	 * or refraction seam appears right underneath the SSD titlebar. */
+	bool squared_win = (corner_top_radius < -0.5);
+	bool ssd_joined = squared_win || (corner_top_radius <= 0.5 && corner_bottom_radius > 0.5);
+	float top_pad = ssd_joined ? (bezel_px * 1.5 + 32.0) : 0.0;
+	vec2 sdf_half = half_size + vec2(0.0, top_pad * 0.5);
+	vec2 centered = (local + vec2(0.0, top_pad)) - sdf_half;
+	bool tahoe_mode = (clear_glass > 0.5 || rim_dynamic > 0.001);
+	float eff_r = squared_win
+		? 0.0
+		: (ssd_joined
+			? corner_bottom_radius
+			: (corner_radius > 0.5
+				? corner_radius
+				: (max(corner_top_radius, corner_bottom_radius) > 0.5
+					? max(corner_top_radius, corner_bottom_radius)
+					: (tahoe_mode ? min(18.0, min(half_size.x, half_size.y)) : 0.0))));
+	float sdf_r = clamp(eff_r, 0.0, min(half_size.x, half_size.y));
+	float sd = sdf_r > 0.5 ? roundBoxSDF(centered, sdf_half, sdf_r)
+		: boxSDF(centered, sdf_half);
+	float dist_from_edge = max(-sd, 0.0);
 
 	vec2 uv = (dst_local + src_origin) / src_size;
 
@@ -417,19 +473,49 @@ void main() {
 
 	vec2 normal = vec2(0.0);
 	vec2 offset_px = vec2(0.0);
+	float bz_tahoe = clamp(bezel_px * 1.35, 1.0, min(half_size.x, half_size.y));
 
-	if (sd <= 0.0 && refraction > 0.001 && thickness_px > 0.0 &&
-			dist_from_edge < bezel_px) {
-		// Smooth interior SDF gradient (outward normal) to avoid the
-		// 45-degree diagonal crease without shifting the box edge inward.
-		float eps = 0.5;
-		vec2 grad = vec2(
-			smoothInteriorSDF(local + vec2(eps, 0.0) - half_size, half_size, smooth_k) -
-				smoothInteriorSDF(local - vec2(eps, 0.0) - half_size, half_size, smooth_k),
-			smoothInteriorSDF(local + vec2(0.0, eps) - half_size, half_size, smooth_k) -
-				smoothInteriorSDF(local - vec2(0.0, eps) - half_size, half_size, smooth_k));
-		float grad_len = length(grad);
-		normal = grad_len > 0.0001 ? grad / grad_len : vec2(0.0);
+	/* [tahoe-glass] analytic rounded-box outward normal (sub-pixel smooth corners,
+	 * zero discrete ring stepping or inner-frame discontinuities). */
+	if (sd <= 0.0 && (tahoe_mode || dist_from_edge < bezel_px * 1.2 || dist_from_edge < 6.0)) {
+		if (sdf_r > 0.5) {
+			vec2 d2 = abs(centered) - (sdf_half - sdf_r);
+			vec2 sg = vec2(centered.x >= 0.0 ? 1.0 : -1.0,
+				centered.y >= 0.0 ? 1.0 : -1.0);
+			vec2 m = max(d2, 0.0);
+			normal = (length(m) > 1e-4)
+				? normalize(m) * sg
+				: ((d2.x > d2.y) ? vec2(sg.x, 0.0) : vec2(0.0, sg.y));
+		} else {
+			// Smooth interior SDF gradient (outward normal) to avoid the
+			// 45-degree diagonal crease without shifting the box edge inward.
+			float eps = 0.5;
+			vec2 grad = vec2(
+				smoothInteriorSDF(local + vec2(eps, 0.0) - half_size, half_size, smooth_k) -
+					smoothInteriorSDF(local - vec2(eps, 0.0) - half_size, half_size, smooth_k),
+				smoothInteriorSDF(local + vec2(0.0, eps) - half_size, half_size, smooth_k) -
+					smoothInteriorSDF(local - vec2(0.0, eps) - half_size, half_size, smooth_k));
+			float grad_len = length(grad);
+			normal = grad_len > 0.0001 ? grad / grad_len : vec2(0.0);
+		}
+	}
+
+	if (sd <= 0.0 && refraction > 0.001 && thickness_px > 0.0) {
+		if (tahoe_mode) {
+			if (dist_from_edge < bz_tahoe) {
+				/* [tahoe-glass] MacShell C2-continuous convex squircle bezel */
+				float u = clamp(dist_from_edge / bz_tahoe, 0.0, 1.0);
+				float om = 1.0 - u;
+				float om4 = om * om * om * om;
+				float slope = (om * om * om) / pow(max(1.0 - om4, 1e-3), 0.75);
+				slope = min(slope, 6.0);
+				vec3 n3 = normalize(vec3(normal * slope, 1.0));
+				float eta = 1.0 / max(ior, 1.01);
+				vec3 rd = refract(vec3(0.0, 0.0, -1.0), n3, eta);
+				offset_px = (rd.xy / max(-rd.z, 0.25)) * thickness_px
+					* clamp(scale_ratio, 0.0, 2.0) * clamp(refraction, 0.0, 1.0);
+			}
+		} else if (dist_from_edge < bezel_px) {
 
 		float t = clamp(dist_from_edge / bezel_px, 0.0, 1.0);
 		float h = surfaceHeight(t);
@@ -454,6 +540,7 @@ void main() {
 
 		offset_px = -normal * disp * clamp(scale_ratio, 0.0, 2.0);
 		offset_px *= clamp(refraction, 0.0, 1.0);
+		}
 	}
 
 	// Chromatic dispersion: skip 3x texture lookup when there is no lens offset.
@@ -471,14 +558,79 @@ void main() {
 		vec2 uv_g = clamp(uv + offset_px / src_size, 0.0, 1.0);
 		blur = texture2D(tex, uv_g).rgb;
 	}
+	/* [tahoe-glass] crisp rim: smoothly clarify refracted backdrop near curved bezel */
+	float rim_bz = tahoe_mode ? bz_tahoe : bezel_px;
+	if (sd <= 0.0 && rim_crispness > 0.001 && dist_from_edge < rim_bz) {
+		float rc = 1.0 - smoothstep(0.0, rim_bz, dist_from_edge);
+		float rim_clear = rc * rc * clamp(rim_crispness, 0.0, 1.0) * 0.85;
+		if (rim_clear > 0.001) {
+			vec3 sharp_r;
+			if (disp > 0.0005 && (offset_px.x != 0.0 || offset_px.y != 0.0)) {
+				vec2 uv_r = clamp(uv + offset_px * (1.0 - disp) / src_size, 0.0, 1.0);
+				vec2 uv_g = clamp(uv + offset_px / src_size, 0.0, 1.0);
+				vec2 uv_b = clamp(uv + offset_px * (1.0 + disp) / src_size, 0.0, 1.0);
+				sharp_r = vec3(
+					texture2D(orig, uv_r).r,
+					texture2D(orig, uv_g).g,
+					texture2D(orig, uv_b).b);
+			} else {
+				vec2 uv_g = clamp(uv + offset_px / src_size, 0.0, 1.0);
+				sharp_r = texture2D(orig, uv_g).rgb;
+			}
+			blur = mix(blur, sharp_r, rim_clear);
+		}
+	}
+
 	vec3 color = sampleGraded(blur, local);
+
+	/* [tahoe-glass] apply adaptive tint before specular rim so dark backdrops
+	 * stay crystal clear (no milky wash) and the hairline highlight gleams on top. */
+	if (tahoe_mode) {
+		if (tint_strength > 0.001 && tint.a > 0.001) {
+			float eff_tint = tint_strength * tint.a;
+			if (adaptive_tint > 0.001) {
+				float l = dot(color, vec3(0.2126, 0.7152, 0.0722));
+				float tint_l = dot(tint.rgb, vec3(0.2126, 0.7152, 0.0722));
+				float is_dark = tint_l < 0.5 ? 1.0 : 0.0;
+				float lw = smoothstep(0.20, 0.80, l);
+				float adapt = mix(is_dark > 0.5 ? 0.50 : 0.35,
+					is_dark > 0.5 ? 1.25 : 1.05, lw);
+				eff_tint *= mix(1.0, adapt, clamp(adaptive_tint, 0.0, 1.0));
+			}
+			color = mix(color, tint.rgb, clamp(eff_tint, 0.0, 1.0));
+		}
+	}
+
+	/* [tahoe-glass] adaptive luminance clamping (smoky darkening):
+	 * smoothly clamp bright backdrops in Dark Mode so light text remains
+	 * legible over white pages while dark backdrops stay crystal clear. */
+	if (adaptive_darken > 0.001) {
+		float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
+		float d = clamp(adaptive_darken, 0.0, 1.0);
+		float bright = smoothstep(0.20, 0.82, lum);
+		float max_lum = mix(1.0, 0.16, pow(max(d, 0.0001), 0.85));
+		float eff_lum = mix(lum, min(lum, max_lum), bright);
+		float scale = lum > 0.001 ? (eff_lum / lum) : 1.0;
+		vec3 clamped = color * scale;
+		vec3 smoke_tint = vec3(0.06, 0.065, 0.08);
+		color = mix(clamped, smoke_tint, bright * d * 0.22);
+	}
+
+	/* [tahoe-glass] subtle top-edge light catch across glass slab */
+	if (!ssd_joined && top_sheen > 0.001) {
+		float ty = clamp(local.y / max(size.y, 1.0), 0.0, 1.0);
+		float sheen_k = (1.0 - ty) * (1.0 - ty);
+		color += sheen_k * 0.025 * clamp(top_sheen, 0.0, 1.0);
+	}
 
 	/*
 	 * Specular: a thin rim highlight, brightest 1px inside the edge where the
 	 * normal lines up with the 60 degree light. The band is the saturated
 	 * backdrop plus a white line, as in the reference.
 	 */
-	if (sd <= 0.0 && specular > 0.001 && dist_from_edge < 2.0) {
+	float dyn_k = clamp(rim_dynamic, 0.0, 1.0);
+	if (sd <= 0.0 && specular > 0.001 && dyn_k < 0.999 && dist_from_edge < 2.0) {
+		float classic_spec = specular * (1.0 - dyn_k);
 		vec2 sv = vec2(cos(1.0471976), sin(1.0471976));
 		float edge = sqrt(max(0.0, 1.0 - (1.0 - dist_from_edge) *
 			(1.0 - dist_from_edge)));
@@ -487,8 +639,34 @@ void main() {
 		vec3 saturated = mix(vec3(luma), blur,
 			max(specular_saturation, 1.0));
 		color = mix(color, saturated,
-			clamp(coeff * coeff * specular, 0.0, 1.0));
-		color = mix(color, vec3(1.0), clamp(coeff * specular, 0.0, 1.0));
+			clamp(coeff * coeff * classic_spec, 0.0, 1.0));
+		color = mix(color, vec3(1.0), clamp(coeff * classic_spec, 0.0, 1.0));
+	}
+
+	/* [tahoe-glass] razor-thin directional hairline rim (Apple Liquid Glass / MacShell):
+	 * bright on diagonal top-left & softer bottom-right corners, crisp 1px edge on straights. */
+	if (sd <= 0.0 && specular > 0.001 && dyn_k > 0.001 && dist_from_edge < 8.0) {
+		vec2 L = normalize(vec2(-0.7071, -0.7071));
+		float facing = dot(normal, L);
+		float p_hi = facing > 0.0 ? pow(facing, 3.2) : 0.0;
+		float p_lo = facing < 0.0 ? pow(-facing, 3.4) : 0.0;
+		float spec_d = p_hi + 0.58 * p_lo;
+		float hair = exp(-dist_from_edge / 0.85);
+		float glow = exp(-dist_from_edge / 3.0) * 0.14 * spec_d;
+		float edge_hi = (hair * (0.16 + 0.95 * spec_d) + glow) * specular * dyn_k;
+		vec3 rim_col = mix(vec3(0.98, 0.99, 1.0),
+			clamp(color * 1.45 + 0.55, 0.0, 1.0), dyn_k * 0.55);
+		color += edge_hi * rim_col;
+	}
+
+	/* [tahoe-glass] meniscus: subtle monotonic rim caustic (no inner-frame ring seam) */
+	if (sd <= 0.0 && meniscus > 0.001 && dist_from_edge < 10.0) {
+		vec2 Lm = normalize(vec2(-0.7071, -0.7071));
+		float fm = dot(normal, Lm);
+		float sm = (fm > 0.0 ? pow(fm, 2.4) : 0.0) + 0.45 * (fm < 0.0 ? pow(-fm, 2.6) : 0.0);
+		float men = exp(-dist_from_edge / 4.0) * sm;
+		vec3 men_col = mix(vec3(0.96, 0.98, 1.0), clamp(color * 1.3 + 0.35, 0.0, 1.0), dyn_k * 0.5);
+		color += men * 0.055 * clamp(meniscus, 0.0, 1.0) * men_col;
 	}
 
 	/*
@@ -575,9 +753,22 @@ void main() {
 	}
 
 	// Straight tint, its alpha scales the blending amount.
-	if (tint_strength > 0.001 && tint.a > 0.001) {
-		color = mix(color, tint.rgb, clamp(tint_strength * tint.a, 0.0, 1.0));
+	if (!tahoe_mode && tint_strength > 0.001 && tint.a > 0.001) {
+		float eff_tint = tint_strength * tint.a;
+		/* [tahoe-glass] adapt tint strength to backdrop luminance */
+		if (adaptive_tint > 0.001) {
+			float l = dot(color, vec3(0.2126, 0.7152, 0.0722));
+			float tint_l = dot(tint.rgb, vec3(0.2126, 0.7152, 0.0722));
+			float is_dark = tint_l < 0.5 ? 1.0 : 0.0;
+			float lw = smoothstep(0.20, 0.80, l);
+			float adapt = mix(is_dark > 0.5 ? 0.50 : 0.35,
+				is_dark > 0.5 ? 1.25 : 1.05, lw);
+			eff_tint *= mix(1.0, adapt, clamp(adaptive_tint, 0.0, 1.0));
+		}
+		color = mix(color, tint.rgb, clamp(eff_tint, 0.0, 1.0));
 	}
+
+	color = clamp(color, 0.0, 1.0);
 
 	/*
 	 * Use the client surface's own alpha as the glass shape. It is the only
