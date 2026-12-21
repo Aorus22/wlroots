@@ -68,6 +68,13 @@ struct wlr_gles2_tex_shader {
 	GLint snow_win_frost;
 	GLint snow_win_cap;
 	GLint snow_win_cap_h;
+	/* [ssd-round-bottom] */
+	GLint round_bottom_enabled;
+	GLint round_bottom_size;
+	GLint round_bottom_src;
+	GLint round_bottom_geom;
+	GLint round_bottom_top_radius;
+	GLint round_bottom_radius;
 	GLint pos_attrib;
 };
 

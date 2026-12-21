@@ -148,6 +148,11 @@ struct wlr_render_texture_options {
 	float snow_win_frost;
 	bool snow_win_cap;
 	float snow_win_cap_h;
+	/* [ssd-round-bottom] */
+	bool round_bottom_enabled;
+	float round_bottom_geom[4];
+	float round_bottom_top_radius;
+	float round_bottom_radius;
 };
 
 /**

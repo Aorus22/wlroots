@@ -698,6 +698,12 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->shaders.tex_rgba.snow_win_frost = glGetUniformLocation(prog, "u_snow_win_frost");
 	renderer->shaders.tex_rgba.snow_win_cap = glGetUniformLocation(prog, "u_snow_win_cap");
 	renderer->shaders.tex_rgba.snow_win_cap_h = glGetUniformLocation(prog, "u_snow_win_cap_h");
+	renderer->shaders.tex_rgba.round_bottom_enabled = glGetUniformLocation(prog, "u_round_bottom_enabled");
+	renderer->shaders.tex_rgba.round_bottom_size = glGetUniformLocation(prog, "u_round_bottom_size");
+	renderer->shaders.tex_rgba.round_bottom_src = glGetUniformLocation(prog, "u_round_bottom_src");
+	renderer->shaders.tex_rgba.round_bottom_geom = glGetUniformLocation(prog, "u_round_bottom_geom");
+	renderer->shaders.tex_rgba.round_bottom_top_radius = glGetUniformLocation(prog, "u_round_bottom_top_radius");
+	renderer->shaders.tex_rgba.round_bottom_radius = glGetUniformLocation(prog, "u_round_bottom_radius");
 
 	renderer->shaders.tex_rgbx.program = prog =
 		link_program(renderer, common_vert_src, tex_rgbx_frag_src);
@@ -743,6 +749,12 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->shaders.tex_rgbx.snow_win_frost = glGetUniformLocation(prog, "u_snow_win_frost");
 	renderer->shaders.tex_rgbx.snow_win_cap = glGetUniformLocation(prog, "u_snow_win_cap");
 	renderer->shaders.tex_rgbx.snow_win_cap_h = glGetUniformLocation(prog, "u_snow_win_cap_h");
+	renderer->shaders.tex_rgbx.round_bottom_enabled = glGetUniformLocation(prog, "u_round_bottom_enabled");
+	renderer->shaders.tex_rgbx.round_bottom_size = glGetUniformLocation(prog, "u_round_bottom_size");
+	renderer->shaders.tex_rgbx.round_bottom_src = glGetUniformLocation(prog, "u_round_bottom_src");
+	renderer->shaders.tex_rgbx.round_bottom_geom = glGetUniformLocation(prog, "u_round_bottom_geom");
+	renderer->shaders.tex_rgbx.round_bottom_top_radius = glGetUniformLocation(prog, "u_round_bottom_top_radius");
+	renderer->shaders.tex_rgbx.round_bottom_radius = glGetUniformLocation(prog, "u_round_bottom_radius");
 
 	if (renderer->exts.OES_egl_image_external) {
 		renderer->shaders.tex_ext.program = prog =
@@ -789,6 +801,12 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 		renderer->shaders.tex_ext.snow_win_frost = glGetUniformLocation(prog, "u_snow_win_frost");
 		renderer->shaders.tex_ext.snow_win_cap = glGetUniformLocation(prog, "u_snow_win_cap");
 		renderer->shaders.tex_ext.snow_win_cap_h = glGetUniformLocation(prog, "u_snow_win_cap_h");
+		renderer->shaders.tex_ext.round_bottom_enabled = glGetUniformLocation(prog, "u_round_bottom_enabled");
+		renderer->shaders.tex_ext.round_bottom_size = glGetUniformLocation(prog, "u_round_bottom_size");
+		renderer->shaders.tex_ext.round_bottom_src = glGetUniformLocation(prog, "u_round_bottom_src");
+		renderer->shaders.tex_ext.round_bottom_geom = glGetUniformLocation(prog, "u_round_bottom_geom");
+		renderer->shaders.tex_ext.round_bottom_top_radius = glGetUniformLocation(prog, "u_round_bottom_top_radius");
+		renderer->shaders.tex_ext.round_bottom_radius = glGetUniformLocation(prog, "u_round_bottom_radius");
 	}
 
 	renderer->blur.down.program = prog =

@@ -103,6 +103,10 @@ struct wlr_scene_tree {
 	struct {
 		struct wlr_box bounding_box;
 		bool bounding_box_valid;
+		int corner_top_radius;
+		int corner_bottom_radius;
+		int corner_width;
+		int corner_height;
 	} WLR_PRIVATE;
 };
 
@@ -880,6 +884,16 @@ struct wlr_scene_tree *wlr_scene_subsurface_tree_create(
  */
 void wlr_scene_subsurface_tree_set_clip(struct wlr_scene_node *node,
 	const struct wlr_box *clip);
+
+/**
+ * Set rounded bottom corners (in logical pixels) for all buffers under a scene tree.
+ * Pass radius <= 0 to disable.
+ */
+void wlr_scene_tree_set_corner_radii(struct wlr_scene_tree *tree,
+	int top_radius, int bottom_radius, int width, int height);
+
+void wlr_scene_tree_set_bottom_corner_radius(struct wlr_scene_tree *tree,
+	int radius, int width, int height);
 
 /**
  * Add a node displaying an xdg_surface and all of its sub-surfaces to the

@@ -326,7 +326,47 @@ vec4 apply_snow_tex_effect(vec4 color, vec2 uv) {
 	return color;
 }
 
+uniform float u_round_bottom_enabled;
+uniform vec2 u_round_bottom_size;
+uniform vec4 u_round_bottom_src;
+uniform vec4 u_round_bottom_geom;
+uniform float u_round_bottom_top_radius;
+uniform float u_round_bottom_radius;
+
+vec4 apply_round_bottom(vec4 color, vec2 uv) {
+	if (u_round_bottom_enabled < 0.5 ||
+			(u_round_bottom_top_radius <= 0.5 && u_round_bottom_radius <= 0.5)) {
+		return color;
+	}
+	vec2 norm_uv = (uv - u_round_bottom_src.xy) / max(u_round_bottom_src.zw, vec2(0.0001));
+	vec2 px = norm_uv * u_round_bottom_size - u_round_bottom_geom.xy;
+	vec2 sz = u_round_bottom_geom.zw;
+	float rt = min(u_round_bottom_top_radius, min(sz.x * 0.5, sz.y * 0.5));
+	float rb = min(u_round_bottom_radius, min(sz.x * 0.5, sz.y * 0.5));
+	if (rt > 0.5 && px.y < rt) {
+		float dy = rt - px.y;
+		if (px.x < rt) {
+			float d = length(vec2(rt - px.x, dy)) - rt;
+			color *= (1.0 - smoothstep(-0.75, 0.75, d));
+		} else if (px.x > sz.x - rt) {
+			float d = length(vec2(px.x - (sz.x - rt), dy)) - rt;
+			color *= (1.0 - smoothstep(-0.75, 0.75, d));
+		}
+	}
+	if (rb > 0.5 && px.y > sz.y - rb) {
+		float dy = px.y - (sz.y - rb);
+		if (px.x < rb) {
+			float d = length(vec2(rb - px.x, dy)) - rb;
+			color *= (1.0 - smoothstep(-0.75, 0.75, d));
+		} else if (px.x > sz.x - rb) {
+			float d = length(vec2(px.x - (sz.x - rb), dy)) - rb;
+			color *= (1.0 - smoothstep(-0.75, 0.75, d));
+		}
+	}
+	return color;
+}
+
 void main() {
 	vec4 c = texture2D(tex, v_texcoord) * alpha;
-	gl_FragColor = apply_snow_tex_effect(apply_rain_bg_effect(apply_paper_effect(c, v_texcoord), v_texcoord), v_texcoord);
+	gl_FragColor = apply_round_bottom(apply_snow_tex_effect(apply_rain_bg_effect(apply_paper_effect(c, v_texcoord), v_texcoord), v_texcoord), v_texcoord);
 }

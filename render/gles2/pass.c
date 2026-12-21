@@ -223,9 +223,9 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
 
 	push_gles2_debug(renderer);
 
-	/* [paper-mode] force premultiplied alpha blending so torn edges show wallpaper */
-	setup_blending((!texture->has_alpha && alpha == 1.0 && !options->paper_enabled) ?
-		WLR_RENDER_BLEND_MODE_NONE : (options->paper_enabled ? WLR_RENDER_BLEND_MODE_PREMULTIPLIED : options->blend_mode));
+	/* [paper-mode] / [ssd-round-bottom] force premultiplied alpha blending so transparent corners show wallpaper */
+	setup_blending((!texture->has_alpha && alpha == 1.0 && !options->paper_enabled && !options->round_bottom_enabled) ?
+		WLR_RENDER_BLEND_MODE_NONE : ((options->paper_enabled || options->round_bottom_enabled) ? WLR_RENDER_BLEND_MODE_PREMULTIPLIED : options->blend_mode));
 
 	glUseProgram(shader->program);
 
@@ -305,6 +305,21 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
 			glUniform1f(shader->paper_roughness, options->paper_roughness);
 			glUniform1f(shader->paper_grain, options->paper_grain);
 			glUniform1f(shader->paper_tape, options->paper_tape ? 1.0f : 0.0f);
+		}
+	}
+	/* [ssd-round-bottom] */
+	if (shader->round_bottom_enabled >= 0) {
+		glUniform1f(shader->round_bottom_enabled, options->round_bottom_enabled ? 1.0f : 0.0f);
+		if (options->round_bottom_enabled) {
+			glUniform2f(shader->round_bottom_size, (float)dst_box.width, (float)dst_box.height);
+			glUniform4f(shader->round_bottom_src,
+				(float)src_fbox.x, (float)src_fbox.y,
+				(float)src_fbox.width, (float)src_fbox.height);
+			glUniform4f(shader->round_bottom_geom,
+				options->round_bottom_geom[0], options->round_bottom_geom[1],
+				options->round_bottom_geom[2], options->round_bottom_geom[3]);
+			glUniform1f(shader->round_bottom_top_radius, options->round_bottom_top_radius);
+			glUniform1f(shader->round_bottom_radius, options->round_bottom_radius);
 		}
 	}
 	set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);

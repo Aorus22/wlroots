@@ -521,6 +521,42 @@ static bool scene_surface_blur_by_namespace(struct wlr_scene *scene,
 static bool scene_surface_blur_by_app_id(struct wlr_scene *scene,
 		struct wlr_scene_surface *scene_surface);
 
+static struct wlr_scene_tree *find_bottom_corner_tree(struct wlr_scene_node *node) {
+	for (struct wlr_scene_tree *t = node->parent; t != NULL; t = t->node.parent) {
+		if ((t->corner_top_radius > 0 || t->corner_bottom_radius > 0) &&
+				t->corner_width > 0 && t->corner_height > 0) {
+			return t;
+		}
+	}
+	return NULL;
+}
+
+static void subtract_bottom_corners_from_opaque(struct wlr_scene_node *node,
+		pixman_region32_t *opaque) {
+	struct wlr_scene_tree *round_tree = find_bottom_corner_tree(node);
+	if (round_tree == NULL) {
+		return;
+	}
+	int tx = 0, ty = 0;
+	wlr_scene_node_coords(&round_tree->node, &tx, &ty);
+	int w = round_tree->corner_width;
+	int h = round_tree->corner_height;
+	pixman_region32_t corners;
+	pixman_region32_init(&corners);
+	if (round_tree->corner_top_radius > 0) {
+		int rt = round_tree->corner_top_radius + 1;
+		pixman_region32_union_rect(&corners, &corners, tx, ty, rt, rt);
+		pixman_region32_union_rect(&corners, &corners, tx + w - rt, ty, rt, rt);
+	}
+	if (round_tree->corner_bottom_radius > 0) {
+		int rb = round_tree->corner_bottom_radius + 1;
+		pixman_region32_union_rect(&corners, &corners, tx, ty + h - rb, rb, rb);
+		pixman_region32_union_rect(&corners, &corners, tx + w - rb, ty + h - rb, rb, rb);
+	}
+	pixman_region32_subtract(opaque, opaque, &corners);
+	pixman_region32_fini(&corners);
+}
+
 static void scene_node_opaque_region(struct wlr_scene_node *node,
 		pixman_region32_t *opaque) {
 	if (scene_node_transform_opacity(node) < 1.0f) {
@@ -560,12 +596,16 @@ static void scene_node_opaque_region(struct wlr_scene_node *node,
 			pixman_region32_intersect_rect(opaque, opaque, 0, 0, extents.width,
 				extents.height);
 			pixman_region32_translate(opaque, extents.x, extents.y);
+			subtract_bottom_corners_from_opaque(node, opaque);
 			return;
 		}
 	}
 
 	pixman_region32_fini(opaque);
 	pixman_region32_init_rect(opaque, extents.x, extents.y, extents.width, extents.height);
+	if (node->type == WLR_SCENE_NODE_BUFFER) {
+		subtract_bottom_corners_from_opaque(node, opaque);
+	}
 }
 
 struct scene_update_data {
@@ -2731,6 +2771,24 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 				}
 			}
 		}
+		bool round_bottom_on = false;
+		float round_bottom_geom[4] = { 0.0f, 0.0f, (float)dst_box.width, (float)dst_box.height };
+		float round_bottom_top_radius = 0.0f;
+		float round_bottom_radius = 0.0f;
+		struct wlr_scene_tree *round_tree = find_bottom_corner_tree(node);
+		if (round_tree != NULL) {
+			int rx = 0, ry = 0, tx = 0, ty = 0;
+			wlr_scene_node_coords(node, &rx, &ry);
+			wlr_scene_node_coords(&round_tree->node, &tx, &ty);
+			float rscale = data->output->output->scale;
+			round_bottom_on = true;
+			round_bottom_geom[0] = (float)(tx - rx) * rscale;
+			round_bottom_geom[1] = (float)(ty - ry) * rscale;
+			round_bottom_geom[2] = (float)round_tree->corner_width * rscale;
+			round_bottom_geom[3] = (float)round_tree->corner_height * rscale;
+			round_bottom_top_radius = (float)round_tree->corner_top_radius * rscale;
+			round_bottom_radius = (float)round_tree->corner_bottom_radius * rscale;
+		}
 		wlr_render_pass_add_texture(data->render_pass, &(struct wlr_render_texture_options) {
 			.texture = texture,
 			.src_box = scene_buffer->src_box,
@@ -2740,7 +2798,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 			.alpha = &opacity,
 			.filter_mode = scene_buffer->filter_mode,
 			.blend_mode = !data->output->scene->calculate_visibility ||
-					(paper_on || force_trans || force_ssd || !pixman_region32_empty(&opaque)) ?
+					(round_bottom_on || paper_on || force_trans || force_ssd || !pixman_region32_empty(&opaque)) ?
 				WLR_RENDER_BLEND_MODE_PREMULTIPLIED : WLR_RENDER_BLEND_MODE_NONE,
 			.transfer_function = scene_buffer->transfer_function,
 			.primaries = scene_buffer->primaries != 0 ? &primaries : NULL,
@@ -2755,6 +2813,13 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 			.paper_roughness = data->output->scene->paper.roughness,
 			.paper_grain = data->output->scene->paper.grain,
 			.paper_tape = data->output->scene->paper.tape,
+			.round_bottom_enabled = round_bottom_on,
+			.round_bottom_geom = {
+				round_bottom_geom[0], round_bottom_geom[1],
+				round_bottom_geom[2], round_bottom_geom[3],
+			},
+			.round_bottom_top_radius = round_bottom_top_radius,
+			.round_bottom_radius = round_bottom_radius,
 			/* [rain-glass-bg] outdoor falling rain on wallpaper background layer */
 			.rain_bg_enabled = data->output->scene->rain.outdoor_rain &&
 				rain_surf != NULL && rain_surf->surface != NULL &&
@@ -4099,4 +4164,27 @@ void wlr_scene_set_snow_time(struct wlr_scene *scene, float time_sec) {
 		return;
 	}
 	scene->snow.time = time_sec;
+}
+
+void wlr_scene_tree_set_corner_radii(struct wlr_scene_tree *tree,
+		int top_radius, int bottom_radius, int width, int height) {
+	if (!tree) {
+		return;
+	}
+	if (tree->corner_top_radius == top_radius &&
+			tree->corner_bottom_radius == bottom_radius &&
+			tree->corner_width == width &&
+			tree->corner_height == height) {
+		return;
+	}
+	tree->corner_top_radius = top_radius;
+	tree->corner_bottom_radius = bottom_radius;
+	tree->corner_width = width;
+	tree->corner_height = height;
+	scene_node_update(&tree->node, NULL);
+}
+
+void wlr_scene_tree_set_bottom_corner_radius(struct wlr_scene_tree *tree,
+		int radius, int width, int height) {
+	wlr_scene_tree_set_corner_radii(tree, 0, radius, width, height);
 }
