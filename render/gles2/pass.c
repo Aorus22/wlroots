@@ -284,10 +284,17 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
 	pop_gles2_debug(renderer);
 }
 
+static void render_pass_add_blur(struct wlr_render_pass *wlr_pass,
+		const struct wlr_render_blur_options *options) {
+	struct wlr_gles2_render_pass *pass = get_render_pass(wlr_pass);
+	gles2_render_pass_add_blur(pass, options);
+}
+
 static const struct wlr_render_pass_impl render_pass_impl = {
 	.submit = render_pass_submit,
 	.add_texture = render_pass_add_texture,
 	.add_rect = render_pass_add_rect,
+	.add_blur = render_pass_add_blur,
 };
 
 static const char *reset_status_str(GLenum status) {

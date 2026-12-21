@@ -185,6 +185,12 @@ static bool gles2_texture_read_pixels(struct wlr_texture *wlr_texture,
 		return false;
 	}
 
+	if (fmt->gl_format == GL_BGRA_EXT && !texture->renderer->exts.EXT_read_format_bgra) {
+		wlr_log(WLR_ERROR,
+			"Cannot read pixels: missing GL_EXT_read_format_bgra extension");
+		return false;
+	}
+
 	const struct wlr_pixel_format_info *drm_fmt =
 		drm_get_pixel_format_info(fmt->drm_format);
 	assert(drm_fmt);
@@ -199,30 +205,28 @@ static bool gles2_texture_read_pixels(struct wlr_texture *wlr_texture,
 		return false;
 	}
 
-	bool ok = false;
-
 	if (!gles2_texture_bind(texture)) {
-		goto out;
+		return false;
 	}
 
 	if (options->wait_timeline != NULL) {
 		int sync_file_fd =
 			wlr_drm_syncobj_timeline_export_sync_file(options->wait_timeline, options->wait_point);
 		if (sync_file_fd < 0) {
-			goto out;
+			return false;
 		}
 
 		struct wlr_gles2_renderer *renderer = texture->renderer;
 		EGLSyncKHR sync = wlr_egl_create_sync(renderer->egl, sync_file_fd);
 		close(sync_file_fd);
 		if (sync == EGL_NO_SYNC_KHR) {
-			goto out;
+			return false;
 		}
 
-		bool wait_ok = wlr_egl_wait_sync(renderer->egl, sync);
+		bool ok = wlr_egl_wait_sync(renderer->egl, sync);
 		wlr_egl_destroy_sync(renderer->egl, sync);
-		if (!wait_ok) {
-			goto out;
+		if (!ok) {
+			return false;
 		}
 	}
 
@@ -250,13 +254,10 @@ static bool gles2_texture_read_pixels(struct wlr_texture *wlr_texture,
 		}
 	}
 
-	ok = glGetError() == GL_NO_ERROR;
-
-out:
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	wlr_egl_restore_context(&prev_ctx);
 	pop_gles2_debug(texture->renderer);
-	return ok;
+
+	return glGetError() == GL_NO_ERROR;
 }
 
 static uint32_t gles2_texture_preferred_read_format(struct wlr_texture *wlr_texture) {
@@ -290,7 +291,10 @@ static uint32_t gles2_texture_preferred_read_format(struct wlr_texture *wlr_text
 		goto out;
 	}
 
-	fmt = DRM_FORMAT_ABGR8888; // GL_RGBA, GL_UNSIGNED_BYTE
+	if (texture->renderer->exts.EXT_read_format_bgra) {
+		fmt = DRM_FORMAT_XRGB8888;
+		goto out;
+	}
 
 out:
 	wlr_egl_restore_context(&prev_ctx);

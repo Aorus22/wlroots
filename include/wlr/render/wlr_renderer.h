@@ -57,6 +57,10 @@ struct wlr_renderer {
 		 * See struct wlr_drm_syncobj_timeline.
 		 */
 		bool timeline;
+		/**
+		 * Whether wlr_render_pass_add_blur() is implemented.
+		 */
+		bool blur;
 	} features;
 
 	struct {

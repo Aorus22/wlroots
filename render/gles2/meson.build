@@ -10,6 +10,7 @@ features += { 'gles2-renderer': true }
 wlr_deps += glesv2
 
 wlr_files += files(
+	'blur.c',
 	'pass.c',
 	'pixel_format.c',
 	'renderer.c',

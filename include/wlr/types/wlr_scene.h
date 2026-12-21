@@ -56,6 +56,7 @@ enum wlr_scene_node_type {
 	WLR_SCENE_NODE_TREE,
 	WLR_SCENE_NODE_RECT,
 	WLR_SCENE_NODE_BUFFER,
+	WLR_SCENE_NODE_TRANSFORM,
 };
 
 /** A node is an object in the scene. */
@@ -78,6 +79,12 @@ struct wlr_scene_node {
 
 	struct {
 		pixman_region32_t visible;
+		struct {
+			bool valid;
+			bool enabled;
+			struct { double x, y; } coords;
+			struct { double h, v; } scale;
+		} layout;
 	} WLR_PRIVATE;
 };
 
@@ -99,11 +106,77 @@ struct wlr_scene_tree {
 	} WLR_PRIVATE;
 };
 
+/** A scene graph node that transforms its children */
+struct wlr_scene_transform {
+	union {
+		struct wlr_scene_node node;
+		struct wlr_scene_tree tree;
+	};
+
+	struct wlr_box dst_box;
+	float opacity;
+};
+
 /** The root scene-graph node. */
+/**
+ * Parameters of the blur applied behind surfaces that request it with
+ * ext-background-effect-v1. See wlr_scene_set_blur_options().
+ */
+struct wlr_scene_blur_options {
+	/* Number of downscale/upscale levels. 0 disables blur. */
+	int passes;
+	/* Blur reach in logical pixels. */
+	float radius;
+	float noise;
+	float brightness;
+	float contrast;
+	float saturation;
+	/* Straight (non-premultiplied) tint color, rgb in [0, 1]. */
+	float tint[4];
+	float tint_strength;
+	/* Blend between unblurred (0.0) and blurred (1.0) backdrop. */
+	float strength;
+	/*
+	 * Layer-shell namespaces that always get backdrop blur, even when the
+	 * client declares no ext-background-effect region. The client's alpha
+	 * still shapes the glass, so a shell bar can paint several translucent
+	 * islands on one surface: each island becomes glass, the gaps stay
+	 * transparent. Empty by default.
+	 */
+	char blur_namespaces[8][64];
+	size_t blur_namespaces_len;
+	char blur_apps[16][64];
+	size_t blur_apps_len;
+	/*
+	 * Opt-in decorative edge: specular highlight and inner shadow. Off by
+	 * default: a client that draws its own card already has a border and a
+	 * shadow there, so a compositor-drawn rim reads as a second card.
+	 * The lens itself (refraction/dispersion) stays enabled because it only
+	 * displaces the backdrop inside the region and adds no brightness.
+	 */
+	bool edge_highlights;
+	/* Rounded-rect mask radius in logical pixels. 0 follows the client region. */
+	/* Liquid-glass lens parameters (see wlr_render_blur_options). */
+	float bezel;
+	float thickness;
+	float ior;
+	float dispersion;
+	float specular;
+	float specular_saturation;
+	float scale_ratio;
+	float inner_shadow_blur;
+	float inner_shadow_spread;
+	float inner_shadow_color[4];
+	float refraction;
+};
+
 struct wlr_scene {
 	struct wlr_scene_tree tree;
 
 	struct wl_list outputs; // wlr_scene_output.link
+
+	/* Blur parameters for ext-background-effect-v1 surfaces. */
+	struct wlr_scene_blur_options blur;
 
 	// May be NULL
 	struct wlr_linux_dmabuf_v1 *linux_dmabuf_v1;
@@ -148,6 +221,13 @@ struct wlr_scene_rect {
 	struct wlr_scene_node node;
 	int width, height;
 	float color[4];
+	/*
+	 * Draw the backdrop blur (wlr_scene_set_blur_options()) behind this
+	 * rectangle, using the rectangle as the clip. Compositor-drawn UI (for
+	 * example labwc's window switcher) can then be glass even though it has
+	 * no client surface and therefore no alpha mask.
+	 */
+	bool backdrop_blur;
 };
 
 struct wlr_scene_outputs_update_event {
@@ -200,6 +280,7 @@ struct wlr_scene_buffer {
 	enum wlr_color_named_primaries primaries;
 	enum wlr_color_encoding color_encoding;
 	enum wlr_color_range color_range;
+	bool backdrop_blur;
 
 	struct {
 		uint64_t active_outputs;
@@ -392,6 +473,21 @@ void wlr_scene_set_color_manager_v1(struct wlr_scene *scene, struct wlr_color_ma
 struct wlr_scene_tree *wlr_scene_tree_create(struct wlr_scene_tree *parent);
 
 /**
+ * Set the blur parameters used for surfaces that request a blur region with
+ * ext-background-effect-v1. The change takes effect on the next frame.
+ *
+ * The compositor should also damage its outputs afterwards so that already
+ * rendered frames are refreshed.
+ */
+void wlr_scene_set_blur_options(struct wlr_scene *scene,
+	const struct wlr_scene_blur_options *options);
+
+/**
+ * Add a transform node that transforms its subtree according to its parameters.
+ */
+struct wlr_scene_transform *wlr_scene_transform_create(struct wlr_scene_tree *parent);
+
+/**
  * Add a node displaying a single surface to the scene-graph.
  *
  * The child sub-surfaces are ignored. See wlr_scene_subsurface_tree_create()
@@ -434,6 +530,13 @@ struct wlr_scene_buffer *wlr_scene_buffer_from_node(struct wlr_scene_node *node)
 struct wlr_scene_tree *wlr_scene_tree_from_node(struct wlr_scene_node *node);
 
 /**
+ * If this node represents a wlr_scene_transform, that transform will be
+ * returned. It is not legal to feed a node that does not represent a
+ * wlr_scene_transform.
+ */
+struct wlr_scene_transform *wlr_scene_transform_from_node(struct wlr_scene_node *node);
+
+/**
  * If this node represents a wlr_scene_rect, that rect will be returned. It
  * is not legal to feed a node that does not represent a wlr_scene_rect.
  */
@@ -470,6 +573,15 @@ void wlr_scene_rect_set_size(struct wlr_scene_rect *rect, int width, int height)
  *
  * The color argument must be a premultiplied color value.
  */
+/**
+ * Draw the backdrop blur behind this rectangle (see wlr_scene_set_blur_options()).
+ *
+ * The rectangle is used as the blur clip: it is square, so no alpha mask is
+ * needed. Useful for compositor UI that is not a client surface.
+ */
+void wlr_scene_rect_set_backdrop_blur(struct wlr_scene_rect *rect, bool enabled);
+void wlr_scene_buffer_set_backdrop_blur(struct wlr_scene_buffer *scene_buffer, bool enabled);
+
 void wlr_scene_rect_set_color(struct wlr_scene_rect *rect, const float color[static 4]);
 
 /**
@@ -741,5 +853,22 @@ void wlr_scene_layer_surface_v1_configure(
  */
 struct wlr_scene_tree *wlr_scene_drag_icon_create(
 	struct wlr_scene_tree *parent, struct wlr_drag_icon *drag_icon);
+
+/**
+ * Set the dst_box of a transform node relative to its parent.
+ */
+void wlr_scene_transform_set_dst_box(struct wlr_scene_transform *transform,
+	const struct wlr_box *box);
+
+/**
+ * Set the opacity of a transform node (multiplies descendant opacity).
+ */
+void wlr_scene_transform_set_opacity(struct wlr_scene_transform *transform,
+	float opacity);
+
+/**
+ * Get the pre-transform source box of a node relative to the node's parent.
+ */
+void wlr_scene_node_get_source_box(struct wlr_scene_node *node, struct wlr_box *box);
 
 #endif

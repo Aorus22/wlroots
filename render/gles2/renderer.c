@@ -25,6 +25,9 @@
 #include "tex_rgba_frag_src.h"
 #include "tex_rgbx_frag_src.h"
 #include "tex_external_frag_src.h"
+#include "blur_down_frag_src.h"
+#include "blur_up_frag_src.h"
+#include "blur_composite_frag_src.h"
 
 static const struct wlr_renderer_impl renderer_impl;
 static const struct wlr_render_timer_impl render_timer_impl;
@@ -219,6 +222,10 @@ static void gles2_destroy(struct wlr_renderer *wlr_renderer) {
 	glDeleteProgram(renderer->shaders.tex_rgba.program);
 	glDeleteProgram(renderer->shaders.tex_rgbx.program);
 	glDeleteProgram(renderer->shaders.tex_ext.program);
+	glDeleteProgram(renderer->blur.down.program);
+	glDeleteProgram(renderer->blur.up.program);
+	glDeleteProgram(renderer->blur.composite.program);
+	gles2_blur_cache_finish(renderer);
 	pop_gles2_debug(renderer);
 
 	if (renderer->exts.KHR_debug) {
@@ -531,6 +538,7 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	}
 	wlr_renderer_init(&renderer->wlr_renderer, &renderer_impl, WLR_BUFFER_CAP_DMABUF);
 	renderer->wlr_renderer.features.output_color_transform = false;
+	renderer->wlr_renderer.features.blur = true;
 
 	wl_list_init(&renderer->buffers);
 	wl_list_init(&renderer->textures);
@@ -560,6 +568,9 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 		free(renderer);
 		return NULL;
 	}
+
+	renderer->exts.EXT_read_format_bgra =
+		check_gl_ext(exts_str, "GL_EXT_read_format_bgra");
 
 	renderer->exts.EXT_texture_type_2_10_10_10_REV =
 		check_gl_ext(exts_str, "GL_EXT_texture_type_2_10_10_10_REV");
@@ -678,6 +689,66 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 		renderer->shaders.tex_ext.pos_attrib = glGetAttribLocation(prog, "pos");
 	}
 
+	renderer->blur.down.program = prog =
+		link_program(renderer, common_vert_src, blur_down_frag_src);
+	if (!renderer->blur.down.program) {
+		goto error;
+	}
+	renderer->blur.down.proj = glGetUniformLocation(prog, "proj");
+	renderer->blur.down.tex_proj = glGetUniformLocation(prog, "tex_proj");
+	renderer->blur.down.tex = glGetUniformLocation(prog, "tex");
+	renderer->blur.down.halfpixel = glGetUniformLocation(prog, "halfpixel");
+	renderer->blur.down.radius = glGetUniformLocation(prog, "radius");
+	renderer->blur.down.pos_attrib = glGetAttribLocation(prog, "pos");
+
+	renderer->blur.up.program = prog =
+		link_program(renderer, common_vert_src, blur_up_frag_src);
+	if (!renderer->blur.up.program) {
+		goto error;
+	}
+	renderer->blur.up.proj = glGetUniformLocation(prog, "proj");
+	renderer->blur.up.tex_proj = glGetUniformLocation(prog, "tex_proj");
+	renderer->blur.up.tex = glGetUniformLocation(prog, "tex");
+	renderer->blur.up.halfpixel = glGetUniformLocation(prog, "halfpixel");
+	renderer->blur.up.radius = glGetUniformLocation(prog, "radius");
+	renderer->blur.up.pos_attrib = glGetAttribLocation(prog, "pos");
+
+	renderer->blur.composite.program = prog =
+		link_program(renderer, common_vert_src, blur_composite_frag_src);
+	if (!renderer->blur.composite.program) {
+		goto error;
+	}
+	renderer->blur.composite.proj = glGetUniformLocation(prog, "proj");
+	renderer->blur.composite.tex_proj = glGetUniformLocation(prog, "tex_proj");
+	renderer->blur.composite.tex = glGetUniformLocation(prog, "tex");
+	renderer->blur.composite.orig = glGetUniformLocation(prog, "orig");
+	renderer->blur.composite.mask = glGetUniformLocation(prog, "mask");
+	renderer->blur.composite.mask_src = glGetUniformLocation(prog, "mask_src");
+	renderer->blur.composite.pos_attrib = glGetAttribLocation(prog, "pos");
+	renderer->blur.composite.strength = glGetUniformLocation(prog, "strength");
+	renderer->blur.composite.saturation = glGetUniformLocation(prog, "saturation");
+	renderer->blur.composite.brightness = glGetUniformLocation(prog, "brightness");
+	renderer->blur.composite.contrast = glGetUniformLocation(prog, "contrast");
+	renderer->blur.composite.noise = glGetUniformLocation(prog, "noise");
+	renderer->blur.composite.tint = glGetUniformLocation(prog, "tint");
+	renderer->blur.composite.tint_strength = glGetUniformLocation(prog, "tint_strength");
+	renderer->blur.composite.refraction = glGetUniformLocation(prog, "refraction");
+	renderer->blur.composite.bezel = glGetUniformLocation(prog, "bezel");
+	renderer->blur.composite.thickness = glGetUniformLocation(prog, "thickness");
+	renderer->blur.composite.ior = glGetUniformLocation(prog, "ior");
+	renderer->blur.composite.dispersion = glGetUniformLocation(prog, "dispersion");
+	renderer->blur.composite.specular = glGetUniformLocation(prog, "specular");
+	renderer->blur.composite.specular_saturation = glGetUniformLocation(prog, "specular_saturation");
+	renderer->blur.composite.scale_ratio = glGetUniformLocation(prog, "scale_ratio");
+	renderer->blur.composite.inner_shadow_blur = glGetUniformLocation(prog, "inner_shadow_blur");
+	renderer->blur.composite.inner_shadow_spread = glGetUniformLocation(prog, "inner_shadow_spread");
+	renderer->blur.composite.inner_shadow_color = glGetUniformLocation(prog, "inner_shadow_color");
+	renderer->blur.composite.size = glGetUniformLocation(prog, "size");
+	renderer->blur.composite.dst_origin = glGetUniformLocation(prog, "dst_origin");
+	renderer->blur.composite.dst_size = glGetUniformLocation(prog, "dst_size");
+	renderer->blur.composite.src_origin = glGetUniformLocation(prog, "src_origin");
+	renderer->blur.composite.src_size = glGetUniformLocation(prog, "src_size");
+
 	pop_gles2_debug(renderer);
 
 	wlr_egl_unset_current(renderer->egl);
@@ -698,6 +769,9 @@ error:
 	glDeleteProgram(renderer->shaders.tex_rgba.program);
 	glDeleteProgram(renderer->shaders.tex_rgbx.program);
 	glDeleteProgram(renderer->shaders.tex_ext.program);
+	glDeleteProgram(renderer->blur.down.program);
+	glDeleteProgram(renderer->blur.up.program);
+	glDeleteProgram(renderer->blur.composite.program);
 
 	pop_gles2_debug(renderer);
 

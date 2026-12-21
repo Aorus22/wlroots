@@ -4,6 +4,7 @@
 #include <wlr/types/wlr_color_management_v1.h>
 #include <wlr/types/wlr_color_representation_v1.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_ext_background_effect_v1.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
@@ -316,6 +317,25 @@ static void surface_reconfigure(struct wlr_scene_surface *scene_surface) {
 		}
 	}
 
+	/*
+	 * A blurred region is never opaque: the compositor has to render the
+	 * backdrop behind it, even if the client marked the whole surface as
+	 * opaque (common for fullscreen shells with a translucent overlay).
+	 */
+	const struct wlr_ext_background_effect_surface_v1_state *bg_state =
+		wlr_ext_background_effect_v1_get_surface_state(surface);
+	if (bg_state != NULL && !pixman_region32_empty(&bg_state->blur_region)) {
+		pixman_region32_t blur_region;
+		pixman_region32_init(&blur_region);
+		pixman_region32_copy(&blur_region, &bg_state->blur_region);
+		if (!wlr_box_empty(&scene_surface->clip)) {
+			pixman_region32_translate(&blur_region,
+				-scene_surface->clip.x, -scene_surface->clip.y);
+		}
+		pixman_region32_subtract(&opaque, &opaque, &blur_region);
+		pixman_region32_fini(&blur_region);
+	}
+
 	wlr_scene_buffer_set_opaque_region(scene_buffer, &opaque);
 	wlr_scene_buffer_set_source_box(scene_buffer, &src_box);
 	wlr_scene_buffer_set_dest_size(scene_buffer, width, height);
@@ -373,6 +393,24 @@ static void handle_scene_surface_surface_commit(
 	struct wlr_scene_buffer *scene_buffer = surface->buffer;
 
 	surface_reconfigure(surface);
+
+	/*
+	 * Changing the ext-background-effect-v1 blur region is double-buffered
+	 * state and does not necessarily come with buffer damage. Damage the
+	 * surface only on commits without buffer damage so normal partial
+	 * repaints (e.g. cursor blinks, typing) do not force full-window blur.
+	 */
+	if (wlr_ext_background_effect_v1_get_surface_state(surface->surface) != NULL &&
+			pixman_region32_empty(&surface->surface->buffer_damage)) {
+		int width = scene_buffer->dst_width;
+		int height = scene_buffer->dst_height;
+		if (width > 0 && height > 0) {
+			pixman_region32_t region;
+			pixman_region32_init_rect(&region, 0, 0, width, height);
+			scene_node_damage(&scene_buffer->node, &region);
+			pixman_region32_fini(&region);
+		}
+	}
 
 	// If the surface has requested a frame done event, honour that. The
 	// frame_callback_list will be populated in this case. We should only

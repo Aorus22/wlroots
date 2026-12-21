@@ -37,6 +37,77 @@ struct wlr_gles2_tex_shader {
 	GLint pos_attrib;
 };
 
+struct wlr_gles2_blur_shader {
+	GLuint program;
+	GLint proj;
+	GLint tex_proj;
+	GLint tex;
+	GLint halfpixel;
+	GLint radius;
+	GLint pos_attrib;
+};
+
+struct wlr_gles2_blur_composite_shader {
+	GLuint program;
+	GLint proj;
+	GLint tex_proj;
+	GLint tex;
+	GLint orig;
+	GLint mask;
+	GLint mask_src;
+	GLint pos_attrib;
+	GLint strength;
+	GLint saturation;
+	GLint brightness;
+	GLint contrast;
+	GLint noise;
+	GLint tint;
+	GLint tint_strength;
+	GLint refraction;
+	GLint bezel;
+	GLint thickness;
+	GLint ior;
+	GLint dispersion;
+	GLint specular;
+	GLint specular_saturation;
+	GLint scale_ratio;
+	GLint inner_shadow_blur;
+	GLint inner_shadow_spread;
+	GLint inner_shadow_color;
+	GLint size;
+	GLint dst_origin;
+	GLint dst_size;
+	GLint src_origin;
+	GLint src_size;
+};
+
+// One intermediate blur level: an RGBA8 texture and its FBO. Levels are
+// cached per size and reused across frames.
+struct wlr_gles2_blur_level {
+	GLuint tex;
+	GLuint fbo;
+	int width, height;
+};
+
+#define WLR_GLES2_BLUR_CACHE_SLOTS 8
+
+struct wlr_gles2_blur_slot {
+	int width, height;
+	uint64_t last_used;
+	struct wlr_gles2_blur_level *levels_down;
+	struct wlr_gles2_blur_level *levels_up;
+	int levels_capacity;
+};
+
+struct wlr_gles2_blur {
+	struct wlr_gles2_blur_shader down;
+	struct wlr_gles2_blur_shader up;
+	struct wlr_gles2_blur_composite_shader composite;
+
+	struct wlr_gles2_blur_slot slots[WLR_GLES2_BLUR_CACHE_SLOTS];
+	uint64_t use_counter;
+};
+
 struct wlr_gles2_renderer {
 	struct wlr_renderer wlr_renderer;
 
@@ -47,6 +118,7 @@ struct wlr_gles2_renderer {
 
 	const char *exts_str;
 	struct {
+		bool EXT_read_format_bgra;
 		bool KHR_debug;
 		bool OES_egl_image_external;
 		bool OES_egl_image;
@@ -83,6 +155,8 @@ struct wlr_gles2_renderer {
 		struct wlr_gles2_tex_shader tex_rgbx;
 		struct wlr_gles2_tex_shader tex_ext;
 	} shaders;
+
+	struct wlr_gles2_blur blur;
 
 	struct wl_list buffers; // wlr_gles2_buffer.link
 	struct wl_list textures; // wlr_gles2_texture.link
@@ -149,6 +223,13 @@ void get_gles2_shm_formats(const struct wlr_gles2_renderer *renderer,
 	struct wlr_drm_format_set *out);
 
 GLuint gles2_buffer_get_fbo(struct wlr_gles2_buffer *buffer);
+
+void gles2_render_pass_add_blur(struct wlr_gles2_render_pass *pass,
+	const struct wlr_render_blur_options *options);
+
+// Frees the cached blur textures/FBOs. The caller must make the GL context
+// current first.
+void gles2_blur_cache_finish(struct wlr_gles2_renderer *renderer);
 
 struct wlr_gles2_renderer *gles2_get_renderer(
 	struct wlr_renderer *wlr_renderer);

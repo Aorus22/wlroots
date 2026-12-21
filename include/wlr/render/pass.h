@@ -157,4 +157,86 @@ struct wlr_render_rect_options {
 void wlr_render_pass_add_rect(struct wlr_render_pass *render_pass,
 	const struct wlr_render_rect_options *options);
 
+/**
+ * Parameters for wlr_render_pass_add_blur().
+ *
+ * The renderer copies the current contents of the render target inside
+ * `dst_box`, blurs them and composites the result back, clipped to `clip`.
+ * All coordinates are in buffer coordinates.
+ */
+struct wlr_render_blur_options {
+	/*
+	 * Area copied from the render target. Leave empty to copy dst_box.
+	 * Callers should expand this by at least the blur radius so that edge
+	 * pixels are not clamped.
+	 */
+	struct wlr_box src_box;
+	/* Where the blurred result is composited. Must be inside src_box. */
+	struct wlr_box dst_box;
+	/*
+	 * Full logical glass box in buffer coordinates for lens/bezel SDF.
+	 * When dst_box is a partial-damage sub-rect, glass_box keeps the lens
+	 * geometry anchored to the full window/panel. Leave empty to use dst_box.
+	 */
+	struct wlr_box glass_box;
+	/*
+	 * Client surface texture and the part of it covered by dst_box. Used
+	 * as the glass shape: the client's own alpha gives an anti-aliased edge
+	 * that matches the card, while the region clip keeps the drop shadow the
+	 * client paints around it out of the glass.
+	 */
+	struct wlr_texture *mask_texture;
+	struct wlr_fbox mask_src_box;
+	/* Where the blurred result is composited. Must be non-NULL. */
+	const pixman_region32_t *clip;
+	/* Blur reach, in buffer pixels. */
+	float radius;
+	/* Number of downscale/upscale levels. 0 disables the effect. */
+	int passes;
+
+	/* Color grading of the blurred backdrop. */
+	float noise;
+	float brightness;
+	float contrast;
+	float saturation;
+	/* Straight (non-premultiplied) tint color, rgb in [0, 1]. */
+	float tint[4];
+	float tint_strength;
+	/* Blend between unblurred (0.0) and blurred (1.0) backdrop. */
+	float strength;
+
+	/* Rounded-rect mask radius in buffer pixels. 0 follows the clip shape. */
+	/*
+	 * Liquid-glass lens: bezel width and glass thickness in buffer pixels,
+	 * refractive index and chromatic dispersion (0..1). `refraction` is the
+	 * master 0..1 scale for the lensing.
+	 */
+	float bezel;
+	float thickness;
+	float ior;
+	float dispersion;
+	/* Specular edge highlight strength (0..1) and saturation boost. */
+	float specular;
+	float specular_saturation;
+	/* Master scale for the refraction displacement. */
+	float scale_ratio;
+	/*
+	 * Inner shadow, ported from the reference implementation's CSS
+	 * `box-shadow: inset 0 0 <blur> <spread> <color>`.
+	 */
+	float inner_shadow_blur;
+	float inner_shadow_spread;
+	float inner_shadow_color[4];
+	/* Master 0..1 scale for the lens displacement. */
+	float refraction;
+};
+
+/**
+ * Blur the current contents of the render target and composite the result.
+ *
+ * Renderers without blur support ignore this call.
+ */
+void wlr_render_pass_add_blur(struct wlr_render_pass *render_pass,
+	const struct wlr_render_blur_options *options);
+
 #endif

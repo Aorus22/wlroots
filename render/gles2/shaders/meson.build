@@ -7,6 +7,9 @@ shaders = [
 	'tex_rgba.frag',
 	'tex_rgbx.frag',
 	'tex_external.frag',
+	'blur_down.frag',
+	'blur_up.frag',
+	'blur_composite.frag',
 ]
 
 foreach name : shaders
