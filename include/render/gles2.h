@@ -34,6 +34,15 @@ struct wlr_gles2_tex_shader {
 	GLint tex_proj;
 	GLint tex;
 	GLint alpha;
+	/* [paper-mode] */
+	GLint paper_enabled;
+	GLint paper_size;
+	GLint paper_src;
+	GLint paper_geom;
+	GLint paper_seed;
+	GLint paper_roughness;
+	GLint paper_grain;
+	GLint paper_tape;
 	GLint pos_attrib;
 };
 

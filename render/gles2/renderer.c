@@ -664,6 +664,15 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->shaders.tex_rgba.tex = glGetUniformLocation(prog, "tex");
 	renderer->shaders.tex_rgba.alpha = glGetUniformLocation(prog, "alpha");
 	renderer->shaders.tex_rgba.pos_attrib = glGetAttribLocation(prog, "pos");
+	/* [paper-mode] */
+	renderer->shaders.tex_rgba.paper_enabled = glGetUniformLocation(prog, "u_paper_enabled");
+	renderer->shaders.tex_rgba.paper_size = glGetUniformLocation(prog, "u_paper_size");
+	renderer->shaders.tex_rgba.paper_src = glGetUniformLocation(prog, "u_paper_src");
+	renderer->shaders.tex_rgba.paper_geom = glGetUniformLocation(prog, "u_paper_geom");
+	renderer->shaders.tex_rgba.paper_seed = glGetUniformLocation(prog, "u_paper_seed");
+	renderer->shaders.tex_rgba.paper_roughness = glGetUniformLocation(prog, "u_paper_roughness");
+	renderer->shaders.tex_rgba.paper_grain = glGetUniformLocation(prog, "u_paper_grain");
+	renderer->shaders.tex_rgba.paper_tape = glGetUniformLocation(prog, "u_paper_tape");
 
 	renderer->shaders.tex_rgbx.program = prog =
 		link_program(renderer, common_vert_src, tex_rgbx_frag_src);
@@ -675,6 +684,15 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 	renderer->shaders.tex_rgbx.tex = glGetUniformLocation(prog, "tex");
 	renderer->shaders.tex_rgbx.alpha = glGetUniformLocation(prog, "alpha");
 	renderer->shaders.tex_rgbx.pos_attrib = glGetAttribLocation(prog, "pos");
+	/* [paper-mode] */
+	renderer->shaders.tex_rgbx.paper_enabled = glGetUniformLocation(prog, "u_paper_enabled");
+	renderer->shaders.tex_rgbx.paper_size = glGetUniformLocation(prog, "u_paper_size");
+	renderer->shaders.tex_rgbx.paper_src = glGetUniformLocation(prog, "u_paper_src");
+	renderer->shaders.tex_rgbx.paper_geom = glGetUniformLocation(prog, "u_paper_geom");
+	renderer->shaders.tex_rgbx.paper_seed = glGetUniformLocation(prog, "u_paper_seed");
+	renderer->shaders.tex_rgbx.paper_roughness = glGetUniformLocation(prog, "u_paper_roughness");
+	renderer->shaders.tex_rgbx.paper_grain = glGetUniformLocation(prog, "u_paper_grain");
+	renderer->shaders.tex_rgbx.paper_tape = glGetUniformLocation(prog, "u_paper_tape");
 
 	if (renderer->exts.OES_egl_image_external) {
 		renderer->shaders.tex_ext.program = prog =
@@ -687,6 +705,15 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 		renderer->shaders.tex_ext.tex = glGetUniformLocation(prog, "tex");
 		renderer->shaders.tex_ext.alpha = glGetUniformLocation(prog, "alpha");
 		renderer->shaders.tex_ext.pos_attrib = glGetAttribLocation(prog, "pos");
+		/* [paper-mode] */
+		renderer->shaders.tex_ext.paper_enabled = glGetUniformLocation(prog, "u_paper_enabled");
+		renderer->shaders.tex_ext.paper_size = glGetUniformLocation(prog, "u_paper_size");
+		renderer->shaders.tex_ext.paper_src = glGetUniformLocation(prog, "u_paper_src");
+		renderer->shaders.tex_ext.paper_geom = glGetUniformLocation(prog, "u_paper_geom");
+		renderer->shaders.tex_ext.paper_seed = glGetUniformLocation(prog, "u_paper_seed");
+		renderer->shaders.tex_ext.paper_roughness = glGetUniformLocation(prog, "u_paper_roughness");
+		renderer->shaders.tex_ext.paper_grain = glGetUniformLocation(prog, "u_paper_grain");
+		renderer->shaders.tex_ext.paper_tape = glGetUniformLocation(prog, "u_paper_tape");
 	}
 
 	renderer->blur.down.program = prog =

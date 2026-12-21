@@ -122,6 +122,13 @@ struct wlr_render_texture_options {
 	 */
 	struct wlr_drm_syncobj_timeline *wait_timeline;
 	uint64_t wait_point;
+	/* [paper-mode] */
+	bool paper_enabled;
+	float paper_geom[4];
+	float paper_seed;
+	float paper_roughness;
+	float paper_grain;
+	bool paper_tape;
 };
 
 /**

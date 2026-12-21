@@ -16,6 +16,7 @@
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_subcompositor.h>
 #include <wlr/util/log.h>
 #include <wlr/util/region.h>
 #include <wlr/util/transform.h>
@@ -2381,6 +2382,63 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 			WLR_COLOR_TRANSFER_FUNCTION_SRGB, &srgb_lum);
 		float luminance_multiplier = get_luminance_multiplier(&src_lum, &srgb_lum);
 
+		/* [paper-mode] apply torn-paper shader to floating XDG/XWayland toplevels & child subsurfaces */
+		bool paper_on = false;
+		float paper_seed = 17.3f;
+		float paper_geom[4] = { 0.0f, 0.0f, (float)dst_box.width, (float)dst_box.height };
+		if (data->output->scene->paper.enabled &&
+				scene_buffer->paper_ssd_titlebar &&
+				dst_box.width >= 120 && dst_box.height >= 12) {
+			/* Tear top, left, and right edges of SSD titlebar; keep bottom straight */
+			paper_on = true;
+			paper_seed = (float)(((uintptr_t)scene_buffer >> 4) % 997) * 0.37f + 11.7f;
+			paper_geom[0] = 0.0f;
+			paper_geom[1] = 0.0f;
+			paper_geom[2] = (float)dst_box.width;
+			paper_geom[3] = (float)dst_box.height + 40.0f;
+		} else if (data->output->scene->paper.enabled &&
+				dst_box.width >= 64 && dst_box.height >= 48) {
+			struct wlr_scene_surface *paper_surf = wlr_scene_surface_try_from_buffer(scene_buffer);
+			if (paper_surf && paper_surf->surface) {
+				struct wlr_surface *root_surf = wlr_surface_get_root_surface(paper_surf->surface);
+				struct wlr_xdg_toplevel *tl = root_surf ? wlr_xdg_toplevel_try_from_wlr_surface(root_surf) : NULL;
+				if (tl && !tl->current.fullscreen) {
+					int sub_x = 0, sub_y = 0;
+					struct wlr_surface *cur = paper_surf->surface;
+					while (cur && cur != root_surf) {
+						struct wlr_subsurface *sub = wlr_subsurface_try_from_wlr_surface(cur);
+						if (!sub) break;
+						sub_x += sub->current.x;
+						sub_y += sub->current.y;
+						cur = sub->parent;
+					}
+					float sx = (paper_surf->surface->current.width > 0)
+						? ((float)dst_box.width / (float)paper_surf->surface->current.width)
+						: data->output->output->scale;
+					float sy = (paper_surf->surface->current.height > 0)
+						? ((float)dst_box.height / (float)paper_surf->surface->current.height)
+						: data->output->output->scale;
+					struct wlr_box geo = tl->base->geometry;
+					int gw_l = geo.width > 0 ? geo.width : root_surf->current.width;
+					int gh_l = geo.height > 0 ? geo.height : root_surf->current.height;
+					if (gw_l >= 160 && gh_l >= 120) {
+						paper_on = true;
+						paper_seed = (float)(((uintptr_t)root_surf >> 4) % 997) * 0.37f + 3.1f;
+						paper_geom[0] = (float)(geo.x - sub_x) * sx;
+						paper_geom[1] = (float)(geo.y - sub_y) * sy;
+						paper_geom[2] = (float)gw_l * sx;
+						paper_geom[3] = (float)gh_l * sy;
+					}
+				} else if (!tl && root_surf && root_surf->role &&
+						root_surf->role->name &&
+						strcmp(root_surf->role->name, "xwayland_surface") == 0 &&
+						(dst_box.width < data->output->output->width - 12 ||
+						 dst_box.height < data->output->output->height - 48)) {
+					paper_on = true;
+					paper_seed = (float)(((uintptr_t)root_surf >> 4) % 997) * 0.37f + 3.1f;
+				}
+			}
+		}
 		wlr_render_pass_add_texture(data->render_pass, &(struct wlr_render_texture_options) {
 			.texture = texture,
 			.src_box = scene_buffer->src_box,
@@ -2390,7 +2448,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 			.alpha = &opacity,
 			.filter_mode = scene_buffer->filter_mode,
 			.blend_mode = !data->output->scene->calculate_visibility ||
-					!pixman_region32_empty(&opaque) ?
+					(paper_on || !pixman_region32_empty(&opaque)) ?
 				WLR_RENDER_BLEND_MODE_PREMULTIPLIED : WLR_RENDER_BLEND_MODE_NONE,
 			.transfer_function = scene_buffer->transfer_function,
 			.primaries = scene_buffer->primaries != 0 ? &primaries : NULL,
@@ -2399,6 +2457,12 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 			.luminance_multiplier = &luminance_multiplier,
 			.wait_timeline = scene_buffer->wait_timeline,
 			.wait_point = scene_buffer->wait_point,
+			.paper_enabled = paper_on,
+			.paper_geom = { paper_geom[0], paper_geom[1], paper_geom[2], paper_geom[3] },
+			.paper_seed = paper_seed,
+			.paper_roughness = data->output->scene->paper.roughness,
+			.paper_grain = data->output->scene->paper.grain,
+			.paper_tape = data->output->scene->paper.tape,
 		});
 
 		struct wlr_scene_output_sample_event sample_event = {
@@ -3621,4 +3685,28 @@ void wlr_scene_node_get_source_box(struct wlr_scene_node *node, struct wlr_box *
 	} else {
 		scene_node_get_bounding_box_unscaled(node, box);
 	}
+}
+
+
+/* [paper-mode] */
+void wlr_scene_set_paper_options(struct wlr_scene *scene,
+		const struct wlr_scene_paper_options *options) {
+	if (!scene) {
+		return;
+	}
+	if (!options) {
+		scene->paper = (struct wlr_scene_paper_options){0};
+		scene->calculate_visibility = true;
+		return;
+	}
+	scene->paper = *options;
+	scene->calculate_visibility = !options->enabled;
+}
+
+/* [paper-mode] */
+void wlr_scene_buffer_set_paper_ssd(struct wlr_scene_buffer *scene_buffer, bool enabled) {
+	if (!scene_buffer) {
+		return;
+	}
+	scene_buffer->paper_ssd_titlebar = enabled;
 }

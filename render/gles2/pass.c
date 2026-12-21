@@ -223,8 +223,9 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
 
 	push_gles2_debug(renderer);
 
-	setup_blending(!texture->has_alpha && alpha == 1.0 ?
-		WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
+	/* [paper-mode] force premultiplied alpha blending so torn edges show wallpaper */
+	setup_blending((!texture->has_alpha && alpha == 1.0 && !options->paper_enabled) ?
+		WLR_RENDER_BLEND_MODE_NONE : (options->paper_enabled ? WLR_RENDER_BLEND_MODE_PREMULTIPLIED : options->blend_mode));
 
 	glUseProgram(shader->program);
 
@@ -244,6 +245,23 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
 
 	glUniform1i(shader->tex, 0);
 	glUniform1f(shader->alpha, alpha);
+	/* [paper-mode] */
+	if (shader->paper_enabled >= 0) {
+		glUniform1f(shader->paper_enabled, options->paper_enabled ? 1.0f : 0.0f);
+		if (options->paper_enabled) {
+			glUniform2f(shader->paper_size, (float)dst_box.width, (float)dst_box.height);
+			glUniform4f(shader->paper_src,
+				(float)src_fbox.x, (float)src_fbox.y,
+				(float)src_fbox.width, (float)src_fbox.height);
+			glUniform4f(shader->paper_geom,
+				options->paper_geom[0], options->paper_geom[1],
+				options->paper_geom[2], options->paper_geom[3]);
+			glUniform1f(shader->paper_seed, options->paper_seed);
+			glUniform1f(shader->paper_roughness, options->paper_roughness);
+			glUniform1f(shader->paper_grain, options->paper_grain);
+			glUniform1f(shader->paper_tape, options->paper_tape ? 1.0f : 0.0f);
+		}
+	}
 	set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
 	set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);
 

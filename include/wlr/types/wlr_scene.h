@@ -170,6 +170,14 @@ struct wlr_scene_blur_options {
 	float refraction;
 };
 
+/* [paper-mode] */
+struct wlr_scene_paper_options {
+	bool enabled;
+	float roughness;
+	float grain;
+	bool tape;
+};
+
 struct wlr_scene {
 	struct wlr_scene_tree tree;
 
@@ -177,6 +185,8 @@ struct wlr_scene {
 
 	/* Blur parameters for ext-background-effect-v1 surfaces. */
 	struct wlr_scene_blur_options blur;
+	/* [paper-mode] */
+	struct wlr_scene_paper_options paper;
 
 	// May be NULL
 	struct wlr_linux_dmabuf_v1 *linux_dmabuf_v1;
@@ -282,6 +292,8 @@ struct wlr_scene_buffer {
 	enum wlr_color_encoding color_encoding;
 	enum wlr_color_range color_range;
 	bool backdrop_blur;
+	/* [paper-mode] */
+	bool paper_ssd_titlebar;
 
 	struct {
 		uint64_t active_outputs;
@@ -482,6 +494,11 @@ struct wlr_scene_tree *wlr_scene_tree_create(struct wlr_scene_tree *parent);
  */
 void wlr_scene_set_blur_options(struct wlr_scene *scene,
 	const struct wlr_scene_blur_options *options);
+
+/* [paper-mode] */
+void wlr_scene_set_paper_options(struct wlr_scene *scene,
+	const struct wlr_scene_paper_options *options);
+void wlr_scene_buffer_set_paper_ssd(struct wlr_scene_buffer *scene_buffer, bool enabled);
 
 /**
  * Add a transform node that transforms its subtree according to its parameters.
