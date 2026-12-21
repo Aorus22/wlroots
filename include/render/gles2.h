@@ -154,12 +154,27 @@ struct wlr_gles2_blur_slot {
 	int levels_capacity;
 };
 
+// [mica] Blurred copy of a whole render target (one per output), reused
+// across frames until the compositor recaptures it.
+#define WLR_GLES2_BLUR_SOURCE_CACHE_SLOTS 4
+
+struct wlr_gles2_blur_source_cache {
+	uint64_t key;
+	uint64_t last_used;
+	bool valid;
+	int width, height;
+	int blurred_level;
+	bool blurred_is_down;
+	struct wlr_gles2_blur_slot slot;
+};
+
 struct wlr_gles2_blur {
 	struct wlr_gles2_blur_shader down;
 	struct wlr_gles2_blur_shader up;
 	struct wlr_gles2_blur_composite_shader composite;
 
 	struct wlr_gles2_blur_slot slots[WLR_GLES2_BLUR_CACHE_SLOTS];
+	struct wlr_gles2_blur_source_cache sources[WLR_GLES2_BLUR_SOURCE_CACHE_SLOTS];
 	uint64_t use_counter;
 };
 

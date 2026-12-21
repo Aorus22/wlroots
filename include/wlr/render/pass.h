@@ -274,6 +274,17 @@ struct wlr_render_blur_options {
 	float snow_frost;
 	bool snow_cap;
 	float snow_cap_height;
+	/*
+	 * [mica] Wallpaper blur source. When `source_cache_key` is non-zero the
+	 * renderer keeps a blurred copy of the whole render target under that
+	 * key. With `source_cache_update` set, the call (re)captures and blurs
+	 * the full render target into the cache and composites nothing. Without
+	 * it, the composite samples the cached blur at `dst_box` instead of
+	 * copying and blurring the current backdrop; if no matching cache entry
+	 * exists the renderer falls back to the regular backdrop blur.
+	 */
+	uint64_t source_cache_key;
+	bool source_cache_update;
 };
 
 /**

@@ -656,6 +656,9 @@ struct render_data {
 
 	struct wlr_render_pass *render_pass;
 	pixman_region32_t damage;
+
+	/* [mica] drawing the wallpaper for the blur cache: no blur, no effects */
+	bool capturing_blur_source;
 };
 
 static void logical_to_buffer_coords(pixman_region32_t *region, const struct render_data *data,
@@ -846,6 +849,27 @@ static bool scene_surface_is_force_transparent(const struct wlr_scene *scene,
 		return true;
 	}
 	return false;
+}
+
+/*
+ * [mica] A node inside a blur-source (wallpaper) tree changed: the cached
+ * wallpaper blur must be rebuilt.
+ */
+static void scene_node_mark_blur_source_dirty(struct wlr_scene_node *node) {
+	for (struct wlr_scene_node *n = node; n != NULL;
+			n = n->parent != NULL ? &n->parent->node : NULL) {
+		if ((n->type == WLR_SCENE_NODE_TREE ||
+				n->type == WLR_SCENE_NODE_TRANSFORM) &&
+				((struct wlr_scene_tree *)n)->blur_source) {
+			scene_node_get_root(node)->blur_source_gen++;
+			return;
+		}
+	}
+}
+
+static bool scene_blur_source_is_wallpaper(const struct wlr_scene *scene) {
+	return scene->blur.source == WLR_SCENE_BLUR_SOURCE_WALLPAPER &&
+		scene->blur.passes > 0;
 }
 
 static bool scene_has_backdrop_effect(const struct wlr_scene *scene) {
@@ -1047,6 +1071,9 @@ static void scene_render_blur(struct wlr_scene *scene,
 		const struct wlr_box *glass_box,
 		const struct render_data *data, const pixman_region32_t *region, bool apply_lens,
 		bool force_opaque_mask) {
+	if (data->capturing_blur_source) {
+		return;
+	}
 	pixman_box32_t *extents = pixman_region32_extents((pixman_region32_t *)region);
 
 	static int blur_debug = -1;
@@ -1160,6 +1187,10 @@ static void scene_render_blur(struct wlr_scene *scene,
 			options.mask_src_box = *src;
 		}
 	}
+	if (scene_blur_source_is_wallpaper(scene) && data->output->blur_source_valid) {
+		/* [mica] sample the cached wallpaper blur at this position */
+		options.source_cache_key = (uint64_t)(uintptr_t)data->output;
+	}
 	wlr_render_pass_add_blur(data->render_pass, &options);
 }
 
@@ -1254,6 +1285,18 @@ static void scene_output_expand_blur_damage(struct wlr_scene_output *scene_outpu
 			pixman_region32_fini(&self_reg);
 		}
 		pixman_region32_fini(&covered);
+	}
+
+	/*
+	 * [mica] The wallpaper blur does not depend on what moves behind a
+	 * blurred surface, so the damage needs no expansion (rain/snow still
+	 * refract the live backdrop and keep the expansion).
+	 */
+	if (scene_blur_source_is_wallpaper(scene_output->scene) &&
+			scene_output->blur_source_valid &&
+			!scene_output->scene->rain.enabled &&
+			!scene_output->scene->snow.enabled) {
+		return;
 	}
 
 	pixman_region32_t orig_damage;
@@ -1372,6 +1415,7 @@ static void scene_output_expand_blur_damage(struct wlr_scene_output *scene_outpu
 void wlr_scene_set_blur_options(struct wlr_scene *scene,
 		const struct wlr_scene_blur_options *options) {
 	scene->blur = *options;
+	scene->blur_source_gen++;
 
 	/*
 	 * Direct scanout bypasses the effects pipeline. Blurred surfaces need
@@ -1755,6 +1799,7 @@ static void scene_node_cleanup_when_disabled(struct wlr_scene_node *node,
 static void scene_node_update(struct wlr_scene_node *node,
 		pixman_region32_t *damage) {
 	struct wlr_scene *scene = scene_node_get_root(node);
+	scene_node_mark_blur_source_dirty(node);
 
 	int x, y;
 	if (!wlr_scene_node_coords(node, &x, &y)) {
@@ -1833,6 +1878,20 @@ void wlr_scene_rect_set_color(struct wlr_scene_rect *rect, const float color[sta
 
 	memcpy(rect->color, color, sizeof(rect->color));
 	scene_node_update(&rect->node, NULL);
+}
+
+void wlr_scene_tree_set_blur_source(struct wlr_scene_tree *tree, bool enabled) {
+	if (tree->blur_source == enabled) {
+		return;
+	}
+	tree->blur_source = enabled;
+	struct wlr_scene *scene = scene_node_get_root(&tree->node);
+	scene->blur_source_gen++;
+	struct wlr_scene_output *output;
+	wl_list_for_each(output, &scene->outputs, link) {
+		wlr_damage_ring_add_whole(&output->damage_ring);
+		wlr_output_schedule_frame(output->output);
+	}
 }
 
 void wlr_scene_rect_set_backdrop_blur(struct wlr_scene_rect *rect, bool enabled) {
@@ -1954,6 +2013,7 @@ void wlr_scene_buffer_set_buffer_with_options(struct wlr_scene_buffer *scene_buf
 	if (options == NULL) {
 		options = &default_options;
 	}
+	scene_node_mark_blur_source_dirty(&scene_buffer->node);
 
 	// specifying a region for a NULL buffer doesn't make sense. We need to know
 	// about the buffer to scale the buffer local coordinates down to scene
@@ -3611,6 +3671,114 @@ cleanup_transforms:
 	return result;
 }
 
+/*
+ * [mica] Draw one node of a blur-source tree over its whole extent, ignoring
+ * occlusion: windows that cover the wallpaper must not punch holes into the
+ * cached blur.
+ */
+static void scene_blur_source_render_node(struct wlr_scene_node *node,
+		struct render_data *data, const struct wlr_box *output_box) {
+	if (!node->enabled) {
+		return;
+	}
+	if (node->type == WLR_SCENE_NODE_TREE ||
+			node->type == WLR_SCENE_NODE_TRANSFORM) {
+		struct wlr_scene_tree *tree = (struct wlr_scene_tree *)node;
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &tree->children, link) {
+			scene_blur_source_render_node(child, data, output_box);
+		}
+		return;
+	}
+
+	struct wlr_box box;
+	if (!scene_node_get_extents(node, &box) ||
+			!wlr_box_intersection(&box, &box, output_box)) {
+		return;
+	}
+
+	pixman_region32_t saved;
+	pixman_region32_init(&saved);
+	pixman_region32_copy(&saved, &node->visible);
+	pixman_region32_fini(&node->visible);
+	pixman_region32_init_rect(&node->visible, box.x, box.y, box.width, box.height);
+
+	struct render_list_entry entry = { .node = node };
+	scene_entry_render(&entry, data);
+
+	pixman_region32_copy(&node->visible, &saved);
+	pixman_region32_fini(&saved);
+}
+
+/* Find the blur-source trees under `node` and draw them back to front. */
+static void scene_blur_source_render_trees(struct wlr_scene_node *node,
+		struct render_data *data, const struct wlr_box *output_box) {
+	if (!node->enabled || (node->type != WLR_SCENE_NODE_TREE &&
+			node->type != WLR_SCENE_NODE_TRANSFORM)) {
+		return;
+	}
+	struct wlr_scene_tree *tree = (struct wlr_scene_tree *)node;
+	if (tree->blur_source) {
+		scene_blur_source_render_node(node, data, output_box);
+		return;
+	}
+	struct wlr_scene_node *child;
+	wl_list_for_each(child, &tree->children, link) {
+		scene_blur_source_render_trees(child, data, output_box);
+	}
+}
+
+/*
+ * [mica] Rebuild the cached wallpaper blur when the wallpaper, the output
+ * size or the blur radius changed. Returns true when the frame must be
+ * repainted entirely (the wallpaper was drawn into the framebuffer).
+ */
+static bool scene_output_update_blur_source(struct wlr_scene_output *scene_output,
+		struct render_data *data, int width, int height) {
+	struct wlr_scene *scene = scene_output->scene;
+	if (!scene_blur_source_is_wallpaper(scene) ||
+			!scene_output->output->renderer->features.blur) {
+		scene_output->blur_source_valid = false;
+		return false;
+	}
+
+	float radius = scene->blur.radius * data->scale;
+	if (scene_output->blur_source_valid &&
+			scene_output->blur_source_gen == scene->blur_source_gen &&
+			scene_output->blur_source_width == width &&
+			scene_output->blur_source_height == height &&
+			scene_output->blur_source_radius == radius) {
+		return false;
+	}
+
+	data->capturing_blur_source = true;
+	wlr_render_pass_add_rect(data->render_pass, &(struct wlr_render_rect_options){
+		.box = { .width = width, .height = height },
+		.color = { .r = 0, .g = 0, .b = 0, .a = 1 },
+		.blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+	});
+	struct wlr_box output_box = data->logical;
+	scene_blur_source_render_trees(&scene->tree.node, data, &output_box);
+	data->capturing_blur_source = false;
+
+	wlr_render_pass_add_blur(data->render_pass, &(struct wlr_render_blur_options){
+		.src_box = { .width = width, .height = height },
+		.dst_box = { .width = width, .height = height },
+		.radius = radius,
+		.passes = scene->blur.passes,
+		.strength = 1.0f,
+		.source_cache_key = (uint64_t)(uintptr_t)scene_output,
+		.source_cache_update = true,
+	});
+
+	scene_output->blur_source_valid = true;
+	scene_output->blur_source_gen = scene->blur_source_gen;
+	scene_output->blur_source_width = width;
+	scene_output->blur_source_height = height;
+	scene_output->blur_source_radius = radius;
+	return true;
+}
+
 bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
 		struct wlr_output_state *state, const struct wlr_scene_output_state_options *options) {
 	struct wlr_scene_output_state_options default_options = {0};
@@ -3835,6 +4003,12 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
 	pixman_region32_init(&render_data.damage);
 	wlr_damage_ring_rotate_buffer(&scene_output->damage_ring, buffer,
 		&render_data.damage);
+
+	if (scene_output_update_blur_source(scene_output, &render_data,
+			buffer->width, buffer->height)) {
+		pixman_region32_union_rect(&render_data.damage, &render_data.damage,
+			0, 0, buffer->width, buffer->height);
+	}
 
 	scene_output_expand_blur_damage(scene_output, list_data, list_len, &render_data);
 

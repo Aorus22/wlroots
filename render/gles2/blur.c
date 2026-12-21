@@ -140,8 +140,32 @@ static bool blur_level_ensure(struct wlr_gles2_blur_level *level,
 	return true;
 }
 
+static void blur_slot_release(struct wlr_gles2_blur_slot *slot) {
+	for (int i = 0; i < slot->levels_capacity; i++) {
+		struct wlr_gles2_blur_level *levels[2] = {
+			&slot->levels_down[i], &slot->levels_up[i],
+		};
+		for (int j = 0; j < 2; j++) {
+			if (levels[j]->fbo != 0) {
+				glDeleteFramebuffers(1, &levels[j]->fbo);
+			}
+			if (levels[j]->tex != 0) {
+				glDeleteTextures(1, &levels[j]->tex);
+			}
+		}
+	}
+	free(slot->levels_down);
+	free(slot->levels_up);
+	*slot = (struct wlr_gles2_blur_slot){0};
+}
+
 void gles2_blur_cache_finish(struct wlr_gles2_renderer *renderer) {
 	struct wlr_gles2_blur *blur = &renderer->blur;
+
+	for (int s = 0; s < WLR_GLES2_BLUR_SOURCE_CACHE_SLOTS; s++) {
+		blur_slot_release(&blur->sources[s].slot);
+		blur->sources[s] = (struct wlr_gles2_blur_source_cache){0};
+	}
 
 	for (int s = 0; s < WLR_GLES2_BLUR_CACHE_SLOTS; s++) {
 		struct wlr_gles2_blur_slot *slot = &blur->slots[s];
@@ -217,6 +241,102 @@ static void blur_restore_state(GLuint pass_fbo, int width, int height) {
 	glActiveTexture(GL_TEXTURE0);
 }
 
+/*
+ * [mica] The wallpaper blur is computed once per wallpaper change instead of
+ * once per frame, so it can afford more levels (a wider, softer blur).
+ */
+#define BLUR_SOURCE_MAX_LEVELS 6
+
+static struct wlr_gles2_blur_source_cache *blur_source_cache_find(
+		struct wlr_gles2_blur *blur, uint64_t key, int width, int height) {
+	for (int i = 0; i < WLR_GLES2_BLUR_SOURCE_CACHE_SLOTS; i++) {
+		struct wlr_gles2_blur_source_cache *c = &blur->sources[i];
+		if (c->valid && c->key == key && c->width == width &&
+				c->height == height) {
+			c->last_used = ++blur->use_counter;
+			return c;
+		}
+	}
+	return NULL;
+}
+
+/* Capture the whole render target and blur it into the cache entry for `key`. */
+static void blur_source_cache_update(struct wlr_gles2_renderer *renderer,
+		GLuint pass_fbo, int buf_width, int buf_height,
+		const struct wlr_render_blur_options *options) {
+	struct wlr_gles2_blur *blur = &renderer->blur;
+
+	struct wlr_gles2_blur_source_cache *entry = &blur->sources[0];
+	for (int i = 0; i < WLR_GLES2_BLUR_SOURCE_CACHE_SLOTS; i++) {
+		struct wlr_gles2_blur_source_cache *c = &blur->sources[i];
+		if (c->key == options->source_cache_key) {
+			entry = c;
+			break;
+		}
+		if (c->last_used < entry->last_used) {
+			entry = c;
+		}
+	}
+	entry->key = options->source_cache_key;
+	entry->valid = false;
+	entry->last_used = ++blur->use_counter;
+
+	int passes = (int)lroundf(log2f(fmaxf(options->radius, 2.0f))) - 1;
+	if (passes < 1) {
+		passes = 1;
+	}
+	if (passes > BLUR_SOURCE_MAX_LEVELS) {
+		passes = BLUR_SOURCE_MAX_LEVELS;
+	}
+
+	struct wlr_gles2_blur_slot *slot = &entry->slot;
+	if (!blur_slot_reserve(slot, passes + 1)) {
+		return;
+	}
+
+	int width = buf_width, height = buf_height;
+	if (!blur_level_ensure(&slot->levels_down[0], width, height)) {
+		return;
+	}
+	for (int i = 1; i <= passes; i++) {
+		width = (width + 1) / 2;
+		height = (height + 1) / 2;
+		if (!blur_level_ensure(&slot->levels_down[i], width, height)) {
+			return;
+		}
+	}
+	for (int i = 1; i < passes; i++) {
+		if (!blur_level_ensure(&slot->levels_up[i],
+				slot->levels_down[i].width,
+				slot->levels_down[i].height)) {
+			return;
+		}
+	}
+
+	glBindFramebuffer(GL_FRAMEBUFFER, pass_fbo);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, slot->levels_down[0].tex);
+	glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, buf_width, buf_height);
+
+	float radius = 2.0f;
+	for (int i = 1; i <= passes; i++) {
+		blur_draw_level(&blur->down, &slot->levels_down[i - 1],
+			&slot->levels_down[i], radius);
+	}
+	for (int i = passes - 1; i >= 1; i--) {
+		const struct wlr_gles2_blur_level *src_level =
+			i + 1 == passes ? &slot->levels_down[passes] :
+			&slot->levels_up[i + 1];
+		blur_draw_level(&blur->up, src_level, &slot->levels_up[i], radius);
+	}
+
+	entry->blurred_level = 1;
+	entry->blurred_is_down = passes == 1;
+	entry->width = buf_width;
+	entry->height = buf_height;
+	entry->valid = true;
+}
+
 void gles2_render_pass_add_blur(struct wlr_gles2_render_pass *pass,
 		const struct wlr_render_blur_options *options) {
 	struct wlr_gles2_renderer *renderer = pass->buffer->renderer;
@@ -249,7 +369,38 @@ void gles2_render_pass_add_blur(struct wlr_gles2_render_pass *pass,
 		return;
 	}
 
-	struct wlr_box dst = options->dst_box;
+	/* [mica] cached wallpaper blur: capture, or sample instead of copying */
+	struct wlr_box dst = {0};
+	const struct wlr_gles2_blur_level *blurred = NULL;
+	const struct wlr_gles2_blur_level *original = NULL;
+	if (options->source_cache_key != 0) {
+		if (options->source_cache_update) {
+			push_gles2_debug(renderer);
+			blur_source_cache_update(renderer, pass_fbo,
+				buffer->width, buffer->height, options);
+			blur_restore_state(pass_fbo, buffer->width, buffer->height);
+			pop_gles2_debug(renderer);
+			return;
+		}
+		struct wlr_gles2_blur_source_cache *cache = blur_source_cache_find(blur,
+			options->source_cache_key, buffer->width, buffer->height);
+		if (cache != NULL) {
+			src = buffer_box;
+			struct wlr_box cdst = options->dst_box;
+			if (!wlr_box_intersection(&cdst, &cdst, &buffer_box)) {
+				return;
+			}
+			blurred = cache->blurred_is_down ?
+				&cache->slot.levels_down[cache->blurred_level] :
+				&cache->slot.levels_up[cache->blurred_level];
+			original = &cache->slot.levels_down[0];
+			push_gles2_debug(renderer);
+			dst = cdst;
+			goto composite;
+		}
+	}
+
+	dst = options->dst_box;
 	if (!wlr_box_intersection(&dst, &dst, &src)) {
 		return;
 	}
@@ -324,11 +475,12 @@ void gles2_render_pass_add_blur(struct wlr_gles2_render_pass *pass,
 		blur_draw_level(&blur->up, src_level, &slot->levels_up[i], radius);
 	}
 
+	blurred = passes > up_stop ? &slot->levels_up[up_stop] : &slot->levels_down[up_stop];
+	original = &slot->levels_down[0];
+
+composite:;
 	// Composite the result back into the pass framebuffer.
 	struct wlr_gles2_blur_composite_shader *shader = &blur->composite;
-	const struct wlr_gles2_blur_level *blurred =
-		passes > up_stop ? &slot->levels_up[up_stop] : &slot->levels_down[up_stop];
-	const struct wlr_gles2_blur_level *original = &slot->levels_down[0];
 
 	glBindFramebuffer(GL_FRAMEBUFFER, pass_fbo);
 	glViewport(0, 0, buffer->width, buffer->height);

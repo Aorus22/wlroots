@@ -100,6 +100,13 @@ struct wlr_scene_tree {
 
 	struct wl_list children; // wlr_scene_node.link
 
+	/*
+	 * [mica] This subtree is the wallpaper: with
+	 * WLR_SCENE_BLUR_SOURCE_WALLPAPER the blur samples a cached blur of it.
+	 * See wlr_scene_tree_set_blur_source().
+	 */
+	bool blur_source;
+
 	struct {
 		struct wlr_box bounding_box;
 		bool bounding_box_valid;
@@ -126,6 +133,19 @@ struct wlr_scene_transform {
  * Parameters of the blur applied behind surfaces that request it with
  * ext-background-effect-v1. See wlr_scene_set_blur_options().
  */
+/* [mica] What the backdrop blur samples. */
+enum wlr_scene_blur_source {
+	/* The live contents behind the blurred surface (default). */
+	WLR_SCENE_BLUR_SOURCE_BACKDROP = 0,
+	/*
+	 * Only the trees marked with wlr_scene_tree_set_blur_source() (the
+	 * wallpaper), blurred once and cached per output: Windows 11 "Mica".
+	 * Windows behind a blurred surface do not show through, and nothing is
+	 * re-blurred while the wallpaper stays the same.
+	 */
+	WLR_SCENE_BLUR_SOURCE_WALLPAPER = 1,
+};
+
 struct wlr_scene_blur_options {
 	/* Number of downscale/upscale levels. 0 disables blur. */
 	int passes;
@@ -176,6 +196,8 @@ struct wlr_scene_blur_options {
 	float inner_shadow_spread;
 	float inner_shadow_color[4];
 	float refraction;
+	/* [mica] */
+	enum wlr_scene_blur_source source;
 };
 
 /* [paper-mode] */
@@ -231,6 +253,8 @@ struct wlr_scene {
 	int rain_blurred_len;
 	/* [paper-mode] */
 	struct wlr_scene_paper_options paper;
+	/* [mica] bumped whenever a blur-source subtree changes */
+	uint64_t blur_source_gen;
 
 	// May be NULL
 	struct wlr_linux_dmabuf_v1 *linux_dmabuf_v1;
@@ -411,6 +435,12 @@ struct wlr_scene_output {
 		uint64_t in_point;
 		struct wlr_drm_syncobj_timeline *out_timeline;
 		uint64_t out_point;
+
+		/* [mica] state of the renderer's cached wallpaper blur */
+		bool blur_source_valid;
+		uint64_t blur_source_gen;
+		int blur_source_width, blur_source_height;
+		float blur_source_radius;
 	} WLR_PRIVATE;
 };
 
@@ -652,6 +682,14 @@ void wlr_scene_rect_set_size(struct wlr_scene_rect *rect, int width, int height)
  * needed. Useful for compositor UI that is not a client surface.
  */
 void wlr_scene_rect_set_backdrop_blur(struct wlr_scene_rect *rect, bool enabled);
+
+/**
+ * [mica] Mark `tree` as a blur source (the wallpaper). With
+ * WLR_SCENE_BLUR_SOURCE_WALLPAPER, blurred surfaces show a cached blur of
+ * these subtrees instead of the live backdrop. The cache is rebuilt when a
+ * node inside a marked tree changes.
+ */
+void wlr_scene_tree_set_blur_source(struct wlr_scene_tree *tree, bool enabled);
 void wlr_scene_buffer_set_backdrop_blur(struct wlr_scene_buffer *scene_buffer, bool enabled);
 
 void wlr_scene_rect_set_color(struct wlr_scene_rect *rect, const float color[static 4]);
